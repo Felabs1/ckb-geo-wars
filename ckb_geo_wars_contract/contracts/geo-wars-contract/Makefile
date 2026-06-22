@@ -2,7 +2,9 @@
 # making it hard to use.
 cur_dir = $(dir $(abspath $(firstword $(MAKEFILE_LIST))))
 
-TOP := $(cur_dir)
+CRATE_DIR := $(cur_dir)
+# Parent `make -e` exports TOP as the workspace root; use CRATE_DIR for this crate.
+WORKSPACE_ROOT := $(abspath $(CRATE_DIR)/../..)
 # RUSTFLAGS that are likely to be tweaked by developers. For example,
 # while we enable debug logs by default here, some might want to strip them
 # for minimal code size / consumed cycles.
@@ -17,7 +19,7 @@ CARGO_ARGS :=
 MODE := release
 # Tweak this to change the clang version to use for building C code. By default
 # we use a bash script with some heuristics to find clang in current system.
-CLANG := $(shell $(TOP)/scripts/find_clang)
+CLANG := $(shell $(WORKSPACE_ROOT)/scripts/find_clang)
 AR := $(subst clang,llvm-ar,$(CLANG))
 OBJCOPY := $(subst clang,llvm-objcopy,$(CLANG))
 # When this is set to some value, the generated binaries will be copied over
@@ -36,14 +38,18 @@ default: build test
 
 build:
 	RUSTFLAGS="$(FULL_RUSTFLAGS)" TARGET_CC="$(CLANG)" TARGET_AR="$(AR)" \
+		CARGO_TARGET_DIR="$(WORKSPACE_ROOT)/target" \
 		cargo build --target=riscv64imac-unknown-none-elf $(MODE_ARGS) $(CARGO_ARGS)
 	@set -eu; \
 	if [ "x$(BUILD_DIR)" != "x" ]; then \
 		for binary in $(BINARIES); do \
-			echo "Copying binary $$binary to build directory"; \
-			cp $(TOP)/target/riscv64imac-unknown-none-elf/$(MODE)/$$binary $(TOP)/$(BUILD_DIR); \
-			cp $(TOP)/$(BUILD_DIR)/$$binary $(TOP)/$(BUILD_DIR)/$$binary.debug; \
-			$(OBJCOPY) --strip-debug --strip-all $(TOP)/$(BUILD_DIR)/$$binary; \
+			src="$(WORKSPACE_ROOT)/target/riscv64imac-unknown-none-elf/$(MODE)/$$binary"; \
+			dest="$(WORKSPACE_ROOT)/$(BUILD_DIR)/$$binary"; \
+			echo "Copying binary $$binary to $(BUILD_DIR)"; \
+			mkdir -p "$(WORKSPACE_ROOT)/$(BUILD_DIR)"; \
+			cp "$$src" "$$dest"; \
+			cp "$$dest" "$$dest.debug"; \
+			$(OBJCOPY) --strip-debug --strip-all "$$dest"; \
 		done \
 	fi
 

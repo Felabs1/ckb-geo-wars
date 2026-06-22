@@ -3,6 +3,7 @@
 cur_dir = $(dir $(abspath $(firstword $(MAKEFILE_LIST))))
 
 TOP := $(cur_dir)
+CARGO_TARGET_DIR := $(TOP)target
 # RUSTFLAGS that are likely to be tweaked by developers. For example,
 # while we enable debug logs by default here, some might want to strip them
 # for minimal code size / consumed cycles.
@@ -30,6 +31,7 @@ endif
 # Pass setups to child make processes
 export CUSTOM_RUSTFLAGS
 export TOP
+export CARGO_TARGET_DIR
 export CARGO_ARGS
 export MODE
 export CLANG
