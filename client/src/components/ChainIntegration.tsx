@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useRef } from "react";
 import { ccc } from "@ckb-ccc/connector-react";
 import {
   bootstrapTerritoryOnChain,
+  buildOnChainFlowsFromTx,
   chainDebug,
   conquerTerritoryOnChain,
+  createFundFlowRecord,
   fetchGeoWarsTerritories,
   fetchLiveTerritoryByIso,
   getUserLockHash,
@@ -26,15 +28,32 @@ const ChainIntegration: React.FC = () => {
     registerChainHandlers,
     applyChainSnapshots,
     recordChainConquestEconomics,
+    prependOnChainFundFlow,
+    recordFundFlow,
     showChainToast,
     logChainTx,
     gridReady,
   } = useGame();
 
   const userLockHashRef = useRef<string | null>(null);
+  const userAddressRef = useRef<string | null>(null);
   const syncingRef = useRef(false);
   const nationsRef = useRef(nations);
   nationsRef.current = nations;
+
+  const refreshUserIdentity = useCallback(async () => {
+    if (!signer) {
+      userLockHashRef.current = null;
+      userAddressRef.current = null;
+      return;
+    }
+    userLockHashRef.current = await getUserLockHash(signer);
+    try {
+      userAddressRef.current = await signer.getRecommendedAddress();
+    } catch {
+      userAddressRef.current = null;
+    }
+  }, [signer]);
 
   const syncFromChain = useCallback(
     async (reason = "manual") => {
@@ -53,8 +72,8 @@ const ChainIntegration: React.FC = () => {
         isSimulating,
       });
       try {
-        if (signer) {
-          userLockHashRef.current = await getUserLockHash(signer);
+        await refreshUserIdentity();
+        if (userLockHashRef.current) {
           chainDebug.step("Sync", "user lock hash", {
             lockHash: userLockHashRef.current,
           });
@@ -74,7 +93,40 @@ const ChainIntegration: React.FC = () => {
         syncingRef.current = false;
       }
     },
-    [client, signer, applyChainSnapshots, showChainToast, gridReady, isSimulating]
+    [client, signer, applyChainSnapshots, showChainToast, gridReady, isSimulating, refreshUserIdentity]
+  );
+
+  const attachOnChainFlows = useCallback(
+    async (
+      txHash: string,
+      title: string,
+      balanceBefore: bigint | null,
+      balanceAfter: bigint | null,
+      opts: {
+        txKind: "register" | "conquer";
+        sellerLockHash?: string | null;
+      }
+    ) => {
+      if (!client) return;
+
+      const netFromWallet =
+        balanceBefore != null && balanceAfter != null && balanceBefore > balanceAfter
+          ? balanceBefore - balanceAfter
+          : null;
+
+      const onChain = await buildOnChainFlowsFromTx(client, txHash, {
+        txKind: opts.txKind,
+        userLockHash: userLockHashRef.current,
+        userAddress: userAddressRef.current,
+        sellerLockHash: opts.sellerLockHash,
+        netFromWallet,
+      });
+
+      if (onChain.length > 0) {
+        prependOnChainFundFlow({ title, txHash, onChainTransfers: onChain });
+      }
+    },
+    [client, prependOnChainFundFlow]
   );
 
   const bootstrapTerritory = useCallback(
@@ -87,6 +139,8 @@ const ChainIntegration: React.FC = () => {
         throw new Error("Connect JoyID first");
       }
 
+      await refreshUserIdentity();
+
       const existing = await fetchLiveTerritoryByIso(client, tile.id);
       if (existing) {
         chainDebug.warn("Register", "already on chain — syncing UI", existing);
@@ -94,8 +148,29 @@ const ChainIntegration: React.FC = () => {
         throw new Error(`${tile.name} is already registered on chain`);
       }
 
+      const balanceBefore = await signer.getBalance();
+
       logChainTx(`Registering ${tile.name} on testnet…`, "text-amber-400");
       const { txHash } = await bootstrapTerritoryOnChain(signer, tile.id);
+
+      const balanceAfter = await signer.getBalance();
+
+      const onChain = await buildOnChainFlowsFromTx(client, txHash, {
+        txKind: "register",
+        userLockHash: userLockHashRef.current,
+        userAddress: userAddressRef.current,
+        netFromWallet:
+          balanceBefore > balanceAfter ? balanceBefore - balanceAfter : null,
+      });
+
+      recordFundFlow(
+        createFundFlowRecord({
+          title: `Register · ${tile.name}`,
+          txHash,
+          transfers: onChain,
+        })
+      );
+
       logChainTx(
         `[L1] Registered ${tile.name} · ${TESTNET_EXPLORER_TX(txHash)}`,
         "text-emerald-400 font-bold"
@@ -106,7 +181,15 @@ const ChainIntegration: React.FC = () => {
       await syncFromChain("post-register");
       return txHash;
     },
-    [signer, client, logChainTx, showChainToast, syncFromChain]
+    [
+      signer,
+      client,
+      logChainTx,
+      showChainToast,
+      syncFromChain,
+      refreshUserIdentity,
+      recordFundFlow,
+    ]
   );
 
   const conquerTerritory = useCallback(
@@ -121,10 +204,18 @@ const ChainIntegration: React.FC = () => {
         throw new Error("Connect JoyID first");
       }
 
+      await refreshUserIdentity();
       await syncFromChain("pre-conquer");
+
+      const buyerLockHash = userLockHashRef.current;
+      if (!buyerLockHash) {
+        throw new Error("Could not resolve your JoyID lock hash");
+      }
 
       logChainTx(`Signing conquest of ${tile.name}…`, "text-slate-400");
       const nationNames = Object.keys(nationsRef.current ?? {});
+
+      const balanceBefore = await signer.getBalance();
 
       const result = await conquerTerritoryOnChain(
         signer,
@@ -132,6 +223,32 @@ const ChainIntegration: React.FC = () => {
         tile,
         homeNation,
         nationNames
+      );
+
+      const balanceAfter = await signer.getBalance();
+
+      chainDebug.step("Conquer", "recordChainConquestEconomics", result);
+      recordChainConquestEconomics({
+        tileName: tile.name,
+        tileId: tile.id,
+        breakdown: result.breakdown,
+        wasUnclaimed: result.wasUnclaimed,
+        victimNation: result.victimNation,
+        buyerLockHash,
+        buyerAddress: userAddressRef.current,
+        victimOwnerLockHash: result.victimOwnerLockHash,
+        sellerPayoutOnChain: result.sellerPayoutOnChain,
+      });
+
+      await attachOnChainFlows(
+        result.txHash,
+        `Conquest · ${tile.name}`,
+        balanceBefore,
+        balanceAfter,
+        {
+          txKind: "conquer",
+          sellerLockHash: result.victimOwnerLockHash,
+        }
       );
 
       logChainTx(
@@ -143,15 +260,6 @@ const ChainIntegration: React.FC = () => {
       await waitForIndexer();
       await syncFromChain("post-conquer");
 
-      chainDebug.step("Conquer", "recordChainConquestEconomics", result);
-      recordChainConquestEconomics({
-        tileName: tile.name,
-        tileId: tile.id,
-        breakdown: result.breakdown,
-        wasUnclaimed: result.wasUnclaimed,
-        victimNation: result.victimNation,
-      });
-
       return result;
     },
     [
@@ -161,6 +269,8 @@ const ChainIntegration: React.FC = () => {
       showChainToast,
       syncFromChain,
       recordChainConquestEconomics,
+      refreshUserIdentity,
+      attachOnChainFlows,
     ]
   );
 
@@ -214,10 +324,10 @@ const ChainIntegration: React.FC = () => {
     if (!signer || !isSimulating) return;
     chainDebug.step("Bridge", "signer connected — syncing");
     void (async () => {
-      userLockHashRef.current = await getUserLockHash(signer);
+      await refreshUserIdentity();
       await syncFromChain("signer-connect");
     })();
-  }, [signer, isSimulating, syncFromChain]);
+  }, [signer, isSimulating, syncFromChain, refreshUserIdentity]);
 
   return null;
 };

@@ -38,10 +38,19 @@ import {
   personalEmpireValue,
   splitTributeAmongCitizens,
 } from "./tribute";
-import { ChainTerritorySnapshot, chainDebug, normalizeMapIso, resolveOwnerId } from "../chain";
+import {
+  ChainTerritorySnapshot,
+  buildDemoConquestFlows,
+  buildGameConquestFlows,
+  chainDebug,
+  createFundFlowRecord,
+  normalizeMapIso,
+  resolveOwnerId,
+  sellerOnChainPayoutCapacity,
+} from "../chain";
+import type { FundFlowRecord, FundFlowTransfer } from "./fundFlowTypes";
 import {
   ChainConquestBreakdown,
-  computeChainConquestBreakdown,
   kingmakerBonusShannons,
   listedBeforeConquest,
   shannonsToGameUnits,
@@ -73,6 +82,7 @@ interface GameContextValue {
   citizenYieldRows: CitizenYieldRow[];
   lastTributeEvent: LastTributeEvent | null;
   lastConquestBreakdown: ConquestTxBreakdown | null;
+  lastFundFlow: FundFlowRecord | null;
   protocolTreasury: number;
   seasonTimeRemaining: number;
   seasonProgress: number;
@@ -108,7 +118,17 @@ interface GameContextValue {
     breakdown: ChainConquestBreakdown;
     wasUnclaimed: boolean;
     victimNation: string;
+    buyerLockHash: string;
+    buyerAddress?: string | null;
+    victimOwnerLockHash: string | null;
+    sellerPayoutOnChain?: bigint;
   }) => void;
+  prependOnChainFundFlow: (params: {
+    title: string;
+    txHash: string;
+    onChainTransfers: FundFlowTransfer[];
+  }) => void;
+  recordFundFlow: (record: FundFlowRecord) => void;
   showChainToast: (message: string, type: ToastType) => void;
   logChainTx: (message: string, colorClass: string) => void;
   toggleSimulation: () => void;
@@ -207,6 +227,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     useState<LastTributeEvent | null>(null);
   const [lastConquestBreakdown, setLastConquestBreakdown] =
     useState<ConquestTxBreakdown | null>(null);
+  const [lastFundFlow, setLastFundFlow] = useState<FundFlowRecord | null>(null);
   const [protocolTreasury, setProtocolTreasury] = useState(0);
   const [seasonStart, setSeasonStart] = useState(() => Date.now());
   const [seasonTick, setSeasonTick] = useState(0);
@@ -469,6 +490,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     setCitizenYields({});
     setLastTributeEvent(null);
     setLastConquestBreakdown(null);
+    setLastFundFlow(null);
     setSelectedHexId(null);
     setSeasonStart(Date.now());
     // Pledge (hasPledged, myNation, coCitizens) intentionally retained across seasons
@@ -479,6 +501,36 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     );
     showToast("New season — map reset, pledge retained", "info");
   }, [applySuperpowers, logTx, showToast]);
+
+  const recordFundFlow = useCallback((record: FundFlowRecord) => {
+    chainDebug.step("Economy", "recordFundFlow", {
+      title: record.title,
+      transferCount: record.transfers.length,
+    });
+    setLastFundFlow(record);
+  }, []);
+
+  const prependOnChainFundFlow = useCallback(
+    (params: {
+      title: string;
+      txHash: string;
+      onChainTransfers: FundFlowTransfer[];
+    }) => {
+      setLastFundFlow((prev) => {
+        const merged: FundFlowRecord = {
+          id: prev?.id ?? `flow-${Date.now()}`,
+          title: params.title,
+          txHash: params.txHash,
+          explorerUrl: `https://testnet.explorer.nervos.org/transaction/${params.txHash.replace(/^0x/, "0x")}`,
+          timestamp: Date.now(),
+          transfers: [...params.onChainTransfers, ...(prev?.transfers ?? [])],
+        };
+        chainDebug.step("Economy", "prependOnChainFundFlow", merged);
+        return merged;
+      });
+    },
+    []
+  );
 
   const executeConquest = useCallback(
     (tile: Tile, buyerId: string, buyerNation: string) => {
@@ -549,6 +601,53 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
         hotspotsAfter
       );
 
+      const tributeRecipients: Array<{
+        label: string;
+        id: string;
+        amount: number;
+      }> = [];
+      if (hotspotsAfter.length > 0) {
+        const poolPerNation =
+          (breakdown.payment * TRIBUTE_RATE) / hotspotsAfter.length;
+        hotspotsAfter.forEach((nation) => {
+          if (nation === buyerNation) return;
+          const citizens = getCitizensOfNation(
+            nation,
+            buyerId === "You",
+            buyerNation
+          );
+          const { shares } = splitTributeAmongCitizens(
+            poolPerNation,
+            citizens,
+            gridAfter
+          );
+          shares.forEach((s) => {
+            if (s.amount > 0) {
+              tributeRecipients.push({
+                label: s.label,
+                id: s.citizenId,
+                amount: s.amount,
+              });
+            }
+          });
+        });
+      }
+
+      if (isPlayer) {
+        recordFundFlow(
+          createFundFlowRecord({
+            title: `Conquest · ${tile.name}`,
+            transfers: buildDemoConquestFlows({
+              buyerId: "You",
+              sellerId: oldOwnerId,
+              wasUnclaimed: victimNation === "Unclaimed",
+              breakdown,
+              tributeRecipients,
+            }),
+          })
+        );
+      }
+
       if (isPlayer) {
         applySuperpowers(gridAfter, nationsRef.current);
         setGrid(gridAfter);
@@ -582,6 +681,8 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
       processImperialTribute,
       showToast,
       addToProtocol,
+      getCitizensOfNation,
+      recordFundFlow,
     ]
   );
 
@@ -726,20 +827,38 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
             !snap.isUnclaimed
           ) {
             const listed = listedBeforeConquest(snap.listedPriceShannons);
-            const liquidation = computeChainConquestBreakdown(listed);
-            const payout = shannonsToGameUnits(liquidation.sellerPayoutShannons);
             chainDebug.step("Grid", `liquidation detected — ${tile.name}`, {
               listedShannons: listed,
-              payoutCkb: payout,
             });
-            setWallet((w) => w + payout);
-            setTotalYield((y) => y + payout);
+            recordFundFlow(
+              createFundFlowRecord({
+                title: `Liquidated · ${tile.name}`,
+                transfers: [
+                  {
+                    from: {
+                      label: "Conqueror JoyID",
+                      lockHash: snap.ownerLockHash,
+                    },
+                    to: {
+                      label: "Your JoyID",
+                      lockHash: userLockHash,
+                    },
+                    amountShannons: sellerOnChainPayoutCapacity(listed),
+                    amountGame: shannonsToGameUnits(
+                      sellerOnChainPayoutCapacity(listed)
+                    ),
+                    kind: "on-chain",
+                    note: "Real CKB sent in the conquer tx — check your JoyID balance",
+                  },
+                ],
+              })
+            );
             logTx(
-              `[L1 LIQUIDATED] ${tile.name} · +${payout.toFixed(4)} CKB (principal + profit − fees)`,
+              `[L1 LIQUIDATED] ${tile.name} · CKB sent to your JoyID in conquer tx`,
               "text-amber-400 font-bold"
             );
             showToast(
-              `${tile.name} conquered from you · +${payout.toFixed(4)} CKB credited`,
+              `${tile.name} conquered from you · CKB paid to your JoyID on-chain`,
               "warning"
             );
           }
@@ -796,7 +915,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
         );
       }
     },
-    [applySuperpowers, syncAllTileVisuals, logTx, showToast]
+    [applySuperpowers, syncAllTileVisuals, logTx, showToast, recordFundFlow]
   );
 
   const recordChainConquestEconomics = useCallback(
@@ -806,9 +925,22 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
       breakdown: ChainConquestBreakdown;
       wasUnclaimed: boolean;
       victimNation: string;
+      buyerLockHash: string;
+      buyerAddress?: string | null;
+      victimOwnerLockHash: string | null;
+      sellerPayoutOnChain?: bigint;
     }) => {
       chainDebug.step("Economy", "recordChainConquestEconomics", params);
-      const { tileName, breakdown, wasUnclaimed, victimNation } = params;
+      const {
+        tileName,
+        breakdown,
+        wasUnclaimed,
+        victimNation,
+        buyerLockHash,
+        buyerAddress,
+        victimOwnerLockHash,
+        sellerPayoutOnChain = 0n,
+      } = params;
       const gridBefore = gridRef.current;
       const nationNames = Object.keys(nationsRef.current);
       const hotspotsBefore = computeTopSuperpowers(gridBefore, nationNames);
@@ -821,10 +953,57 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
       const tributePool = shannonsToGameUnits(breakdown.tributePoolShannons);
       const sellerPayout = shannonsToGameUnits(breakdown.sellerPayoutShannons);
 
+      setWallet((w) => w - payment);
       addToProtocol(protocolFee);
 
       const gridAfter = { ...gridRef.current };
       const hotspotsAfter = computeTopSuperpowers(gridAfter, nationNames);
+
+      const tributeRecipients: Array<{
+        label: string;
+        lockHash: string;
+        amountGame: number;
+      }> = [];
+      if (hotspotsAfter.length > 0) {
+        const poolPerNation = tributePool / hotspotsAfter.length;
+        hotspotsAfter.forEach((nation) => {
+          if (nation === myNationRef.current) return;
+          const citizens = getCitizensOfNation(
+            nation,
+            true,
+            myNationRef.current
+          );
+          const { shares } = splitTributeAmongCitizens(
+            poolPerNation,
+            citizens,
+            gridAfter
+          );
+          shares.forEach((s) => {
+            if (s.amount > 0) {
+              tributeRecipients.push({
+                label: s.label,
+                lockHash: `citizen:${s.citizenId}`,
+                amountGame: s.amount,
+              });
+            }
+          });
+        });
+      }
+
+      recordFundFlow(
+        createFundFlowRecord({
+          title: `Conquest · ${tileName}`,
+          transfers: buildGameConquestFlows({
+            buyerLockHash,
+            buyerAddress,
+            sellerLockHash: victimOwnerLockHash,
+            wasUnclaimed,
+            listedShannons: breakdown.listedShannons,
+            sellerOnChainShannons: sellerPayoutOnChain,
+            tributeRecipients,
+          }),
+        })
+      );
 
       let kingmakerBonus = 0;
       if (
@@ -876,7 +1055,15 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
         kingmakerBonus,
       });
     },
-    [addToProtocol, applySuperpowers, logTx, processImperialTribute, showToast]
+    [
+      addToProtocol,
+      applySuperpowers,
+      getCitizensOfNation,
+      logTx,
+      processImperialTribute,
+      recordFundFlow,
+      showToast,
+    ]
   );
 
   const applyLocalChainConquest = useCallback(
@@ -1162,6 +1349,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     citizenYieldRows,
     lastTributeEvent,
     lastConquestBreakdown,
+    lastFundFlow,
     protocolTreasury,
     seasonTimeRemaining,
     seasonProgress,
@@ -1184,6 +1372,8 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     applyChainSnapshots,
     applyLocalChainConquest,
     recordChainConquestEconomics,
+    prependOnChainFundFlow,
+    recordFundFlow,
     showChainToast: showToast,
     logChainTx: logTx,
     toggleSimulation,

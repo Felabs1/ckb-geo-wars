@@ -14,7 +14,13 @@ const EconomyRulesPanel: React.FC = () => {
     lastConquestBreakdown,
     seasonProgress,
     seasonTimeRemaining,
+    isSimulating,
   } = useGame();
+
+  const fmt = (n: number) =>
+    isSimulating ? `${n.toFixed(4)} CKB` : `$${n.toFixed(3)}`;
+  const fmtSmall = (n: number) =>
+    isSimulating ? `${n.toFixed(4)} CKB` : `$${n.toFixed(4)}`;
 
   const mins = Math.floor(seasonTimeRemaining / 60000);
   const secs = Math.floor((seasonTimeRemaining % 60000) / 1000);
@@ -51,7 +57,7 @@ const EconomyRulesPanel: React.FC = () => {
           rank)
         </li>
         <li>
-          • Need ≥${MIN_EMPIRE_FOR_TRIBUTE} empire; max{" "}
+          • Need ≥{isSimulating ? "0.001 CKB" : `$${MIN_EMPIRE_FOR_TRIBUTE}`} empire; max{" "}
           {MAX_CITIZEN_TRIBUTE_SHARE * 100}% pool / citizen
         </li>
         <li>
@@ -63,7 +69,7 @@ const EconomyRulesPanel: React.FC = () => {
       <div className="flex justify-between p-2 rounded bg-slate-800 border border-violet-500/30 mb-2">
         <span className="text-violet-300">Protocol treasury</span>
         <span className="text-violet-200 font-bold">
-          ${protocolTreasury.toFixed(3)}
+          {fmt(protocolTreasury)}
         </span>
       </div>
 
@@ -74,35 +80,35 @@ const EconomyRulesPanel: React.FC = () => {
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Listed</span>
-            <span>${lastConquestBreakdown.listedPrice.toFixed(3)}</span>
+            <span>{fmt(lastConquestBreakdown.listedPrice)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Buyer paid</span>
-            <span className="text-white">${lastConquestBreakdown.payment.toFixed(3)}</span>
+            <span className="text-white">{fmt(lastConquestBreakdown.payment)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Seller got</span>
             <span className="text-emerald-400">
-              ${lastConquestBreakdown.sellerPayout.toFixed(3)}
+              {fmt(lastConquestBreakdown.sellerPayout)}
             </span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Protocol</span>
             <span className="text-violet-400">
-              +${lastConquestBreakdown.protocolFee.toFixed(4)}
+              +{fmtSmall(lastConquestBreakdown.protocolFee)}
             </span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Tribute pool</span>
             <span className="text-amber-400">
-              ${lastConquestBreakdown.tributePool.toFixed(4)}
+              +{fmtSmall(lastConquestBreakdown.tributePool)}
             </span>
           </div>
           {lastConquestBreakdown.kingmakerBonus > 0 && (
             <div className="flex justify-between">
               <span className="text-slate-500">Kingmaker</span>
               <span className="text-red-400 font-bold">
-                +${lastConquestBreakdown.kingmakerBonus.toFixed(4)}
+                +{fmtSmall(lastConquestBreakdown.kingmakerBonus)}
               </span>
             </div>
           )}

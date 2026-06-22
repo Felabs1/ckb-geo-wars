@@ -4,11 +4,25 @@ import Header from "./components/Header";
 import WorldMap from "./components/WorldMap";
 import Leaderboard from "./components/Leaderboard";
 import EconomyRulesPanel from "./components/EconomyRulesPanel";
+import FundFlowPanel from "./components/FundFlowPanel";
 import CitizenTributePanel from "./components/CitizenTributePanel";
 import TacticalPanel from "./components/TacticalPanel";
 import TransactionLog from "./components/TransactionLog";
 import ToastContainer from "./components/ToastContainer";
 import ChainIntegration from "./components/ChainIntegration";
+import { useGame } from "./game/GameContext";
+
+function RightColumnPanels() {
+  const { lastFundFlow, isSimulating } = useGame();
+  return (
+    <>
+      <Leaderboard />
+      <FundFlowPanel record={lastFundFlow} isSimulating={isSimulating} />
+      <EconomyRulesPanel />
+      <CitizenTributePanel />
+    </>
+  );
+}
 
 function App() {
   return (
@@ -25,9 +39,7 @@ function App() {
               <TacticalPanel />
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pr-1 flex flex-col gap-2">
-              <Leaderboard />
-              <EconomyRulesPanel />
-              <CitizenTributePanel />
+              <RightColumnPanels />
               <div className="shrink-0 h-32 min-h-[7rem]">
                 <TransactionLog />
               </div>

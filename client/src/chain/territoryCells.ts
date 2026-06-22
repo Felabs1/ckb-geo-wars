@@ -27,6 +27,11 @@ import {
   sendGeoWarsTx,
 } from "./txUtils";
 import {
+  cacheUserLockScript,
+  resolveLockScriptByHash,
+  sellerOnChainPayoutCapacity,
+} from "./resolveOwnerLock";
+import {
   ChainConquestBreakdown,
   computeChainConquestBreakdown,
 } from "./chainEconomy";
@@ -38,6 +43,8 @@ export interface ConquestResult {
   wasUnclaimed: boolean;
   victimNation: string;
   victimOwnerLockHash: string | null;
+  /** Real CKB capacity sent to seller output (0 if unclaimed). */
+  sellerPayoutOnChain: bigint;
 }
 
 export interface ChainTerritorySnapshot {
@@ -197,6 +204,11 @@ export async function bootstrapTerritoryOnChain(
   await assertSufficientCkb(signer, MIN_CELL_CAPACITY);
 
   const payerLock = (await signer.getRecommendedAddressObj()).script;
+  const payerHash = payerLock.hash();
+  cacheUserLockScript(
+    typeof payerHash === "string" ? payerHash : String(payerHash),
+    payerLock
+  );
   await tx.completeFeeChangeToLock(signer, payerLock);
 
   const txHash = await sendGeoWarsTx(signer, tx, "register");
@@ -302,11 +314,12 @@ export async function conquerTerritoryOnChain(
 
   const buyerLock = (await signer.getRecommendedAddressObj()).script;
   const buyerLockHash = buyerLock.hash();
-  const buyerOwnerId = lockHashHexToOwnerId(
-    typeof buyerLockHash === "string" ? buyerLockHash : String(buyerLockHash)
-  );
+  const buyerLockHashStr =
+    typeof buyerLockHash === "string" ? buyerLockHash : String(buyerLockHash);
+  cacheUserLockScript(buyerLockHashStr, buyerLock);
+  const buyerOwnerId = lockHashHexToOwnerId(buyerLockHashStr);
   chainDebug.step("Conquer", "buyer owner id", {
-    lockHash: buyerLockHash,
+    lockHash: buyerLockHashStr,
     ownerIdLen: buyerOwnerId.length,
   });
   const nationId = nationIdFromName(homeNation, nationNames);
@@ -355,6 +368,30 @@ export async function conquerTerritoryOnChain(
     ccc.hexFrom(newData)
   );
 
+  let sellerPayoutOnChain = 0n;
+  if (!wasUnclaimed && victimOwnerLockHash) {
+    const sellerLock = await resolveLockScriptByHash(
+      client,
+      victimOwnerLockHash,
+      live.outPoint.txHash
+    );
+    if (!sellerLock) {
+      throw new Error(
+        "Could not resolve previous owner's JoyID lock — they must have conquered this tile on-chain at least once from a JoyID wallet"
+      );
+    }
+    sellerPayoutOnChain = sellerOnChainPayoutCapacity(decoded.price);
+    chainDebug.step("Conquer", "seller payout output", {
+      victimOwnerLockHash,
+      sellerPayoutOnChain,
+      sellerLockHash: sellerLock.hash(),
+    });
+    tx.addOutput({
+      capacity: sellerPayoutOnChain,
+      lock: sellerLock,
+    });
+  }
+
   const territoryInputIdx = tx.inputs.findIndex((input) =>
     input.previousOutput.eq(live.outPoint)
   );
@@ -364,7 +401,7 @@ export async function conquerTerritoryOnChain(
     );
   }
 
-  await assertSufficientCkb(signer, MIN_CELL_CAPACITY);
+  await assertSufficientCkb(signer, 0n, sellerPayoutOnChain);
   await tx.completeFeeChangeToLock(signer, buyerLock);
   const txHash = await sendGeoWarsTx(signer, tx, "conquer");
   const result = {
@@ -373,6 +410,7 @@ export async function conquerTerritoryOnChain(
     wasUnclaimed,
     victimNation,
     victimOwnerLockHash,
+    sellerPayoutOnChain,
   };
   chainDebug.step("Conquer", "conquerTerritoryOnChain success", result);
   return result;

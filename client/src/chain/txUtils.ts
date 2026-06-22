@@ -74,17 +74,19 @@ export async function sendGeoWarsTx(
   }
 }
 
-/** Minimum CKB balance to register or conquer one territory (cell + fees buffer). */
+/** Minimum CKB balance for a chain tx (cell top-up + optional extra outputs + fee buffer). */
 export async function assertSufficientCkb(
   signer: ccc.Signer,
-  minCellCapacity: bigint
+  minCellCapacity: bigint,
+  extraRequired = 0n
 ): Promise<void> {
   const balance = await signer.getBalance();
-  const required = minCellCapacity + 10_000_000_000n;
+  const required = minCellCapacity + extraRequired + 10_000_000_000n;
   chainDebug.step("Tx", "assertSufficientCkb", {
     balance,
     required,
     minCellCapacity,
+    extraRequired,
   });
   if (balance < required) {
     const { formatShannonsAsCkb } = await import("./territoryData");

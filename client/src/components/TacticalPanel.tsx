@@ -1,13 +1,24 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ccc } from "@ckb-ccc/connector-react";
 import { useGame } from "../game/GameContext";
 import { getHotspotRank, getSwitchFee } from "../game/allegiance";
 import {
+  buildConquerPreviewOnChain,
+  buildGameConquestFlows,
+  buildRegisterOnChainFlows,
+  computeChainConquestBreakdown,
   conquestPaymentShannons,
   formatShannonsAsCkb,
-} from "../chain/territoryData";
+  getUserLockHash,
+  sellerOnChainPayoutCapacity,
+} from "../chain";
+import { isUnclaimedOwner, lockHashHexToOwnerId } from "../chain/territoryData";
+import type { FundFlowTransfer } from "../game/fundFlowTypes";
+import { computeTopSuperpowers } from "../game/economy";
+import { splitTributeAmongCitizens } from "../game/tribute";
 import NationSwitchModal from "./NationSwitchModal";
 import NationPickerModal from "./NationPickerModal";
+import { FundFlowConfirmModal } from "./FundFlowPanel";
 
 const TacticalPanel: React.FC = () => {
   const {
@@ -32,13 +43,23 @@ const TacticalPanel: React.FC = () => {
 
   const signer = ccc.useSigner();
   const [ckbBalance, setCkbBalance] = useState<bigint | null>(null);
+  const [userLockHash, setUserLockHash] = useState<string | null>(null);
+  const [userAddress, setUserAddress] = useState<string | null>(null);
+  const [showFundFlow, setShowFundFlow] = useState(false);
+  const [fundFlowAction, setFundFlowAction] = useState<"conquer" | "register" | null>(
+    null
+  );
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!signer || !isSimulating) {
       setCkbBalance(null);
+      setUserLockHash(null);
+      setUserAddress(null);
       return;
     }
     void signer.getBalance().then(setCkbBalance);
+    void getUserLockHash(signer).then(setUserLockHash);
+    void signer.getRecommendedAddress().then(setUserAddress).catch(() => setUserAddress(null));
   }, [signer, isSimulating, chainPending]);
 
   const [showNationPicker, setShowNationPicker] = useState(false);
@@ -76,6 +97,87 @@ const TacticalPanel: React.FC = () => {
   const canExecute = canConquer && canAfford && !chainPending;
   const isDiscounted =
     !useChain && tile?.ownerNation === "Unclaimed" && seasonProgress >= 0.5;
+
+  const previewTransfers = useMemo((): FundFlowTransfer[] => {
+    if (!tile || !userLockHash || !fundFlowAction) return [];
+
+    if (fundFlowAction === "register") {
+      return buildRegisterOnChainFlows({
+        userLockHash,
+        userAddress,
+      });
+    }
+
+    if (!tile.chain) return [];
+
+    const listedShannons = tile.chain.listedPriceShannons;
+    const breakdown = computeChainConquestBreakdown(listedShannons);
+    const wasUnclaimed =
+      tile.ownerNation === "Unclaimed" ||
+      isUnclaimedOwner(lockHashHexToOwnerId(tile.chain.ownerLockHash));
+    const sellerLock = wasUnclaimed ? null : tile.chain.ownerLockHash;
+
+    const nationNames = Object.keys(nations);
+    const hotspotsAfter = computeTopSuperpowers(grid, nationNames);
+    const tributePool = Number(breakdown.tributePoolShannons) / 100_000_000;
+    const poolPerNation =
+      hotspotsAfter.length > 0 ? tributePool / hotspotsAfter.length : 0;
+
+    const tributeRecipients: Array<{
+      label: string;
+      lockHash: string;
+      amountGame: number;
+    }> = [];
+
+    hotspotsAfter.forEach((nation) => {
+      if (nation === myNation) return;
+      const citizens: Array<{ id: string; label: string; pledgedNation: string }> =
+        [{ id: "You", label: "You", pledgedNation: nation }];
+      const { shares } = splitTributeAmongCitizens(
+        poolPerNation,
+        citizens,
+        grid
+      );
+      shares.forEach((s) => {
+        if (s.amount > 0) {
+          tributeRecipients.push({
+            label: s.label,
+            lockHash: `citizen:${s.citizenId}`,
+            amountGame: s.amount,
+          });
+        }
+      });
+    });
+
+    return [
+      ...buildConquerPreviewOnChain({
+        buyerLockHash: userLockHash,
+        buyerAddress: userAddress,
+        sellerLockHash: sellerLock,
+        wasUnclaimed,
+        listedShannons,
+      }),
+      ...buildGameConquestFlows({
+        buyerLockHash: userLockHash,
+        buyerAddress: userAddress,
+        sellerLockHash: sellerLock,
+        wasUnclaimed,
+        listedShannons,
+        sellerOnChainShannons: wasUnclaimed
+          ? 0n
+          : sellerOnChainPayoutCapacity(listedShannons),
+        tributeRecipients,
+      }),
+    ];
+  }, [
+    tile,
+    userLockHash,
+    userAddress,
+    fundFlowAction,
+    nations,
+    grid,
+    myNation,
+  ]);
 
   const formatListed = () => {
     if (useChain) return formatShannonsAsCkb(listedPrice as bigint);
@@ -115,8 +217,63 @@ const TacticalPanel: React.FC = () => {
     if (ok) setPendingSwitch(null);
   };
 
+  const openConquerPreview = useCallback(() => {
+    if (!canExecute) return;
+    if (useChain && userLockHash) {
+      setFundFlowAction("conquer");
+      setShowFundFlow(true);
+      return;
+    }
+    userConquerTile();
+  }, [canExecute, useChain, userLockHash, userConquerTile]);
+
+  const openRegisterPreview = useCallback(() => {
+    if (!canRegister || chainPending) return;
+    if (userLockHash) {
+      setFundFlowAction("register");
+      setShowFundFlow(true);
+      return;
+    }
+    registerTerritoryOnChain();
+  }, [canRegister, chainPending, userLockHash, registerTerritoryOnChain]);
+
+  const confirmFundFlow = useCallback(() => {
+    setShowFundFlow(false);
+    if (fundFlowAction === "register") {
+      registerTerritoryOnChain();
+    } else if (fundFlowAction === "conquer") {
+      userConquerTile();
+    }
+    setFundFlowAction(null);
+  }, [fundFlowAction, registerTerritoryOnChain, userConquerTile]);
+
+  const cancelFundFlow = useCallback(() => {
+    setShowFundFlow(false);
+    setFundFlowAction(null);
+  }, []);
+
   return (
     <>
+      {showFundFlow && fundFlowAction && tile && (
+        <FundFlowConfirmModal
+          title={
+            fundFlowAction === "register"
+              ? `Register ${tile.name} on chain`
+              : `Conquer ${tile.name}`
+          }
+          subtitle={
+            fundFlowAction === "register"
+              ? "Real CKB moves from your JoyID into a new territory cell (~61 CKB locked)."
+              : "On-chain: you pay the previous owner ~61 CKB (CKB minimum). Territory cell capacity is recycled, not re-deposited."
+          }
+          transfers={previewTransfers}
+          isSimulating={isSimulating}
+          pending={chainPending}
+          onConfirm={confirmFundFlow}
+          onCancel={cancelFundFlow}
+        />
+      )}
+
       {showNationPicker && (
         <NationPickerModal
           title={hasPledged ? "Switch Home Nation" : "Pledge Allegiance"}
@@ -149,7 +306,6 @@ const TacticalPanel: React.FC = () => {
       )}
 
       <div className="bg-slate-800 rounded-xl border border-slate-700 shadow-xl flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden">
-        {/* Scrollable info area */}
         <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-4 pb-2">
           <h3 className="text-xs uppercase text-slate-400 font-bold mb-3 tracking-wider">
             Tactical Command
@@ -255,6 +411,16 @@ const TacticalPanel: React.FC = () => {
                       {formatCost()}
                     </span>
                   </div>
+                  {isOnChain && tile.chain && (
+                    <div className="col-span-2 bg-slate-900/80 border border-slate-600 p-2 rounded text-[9px] font-mono text-slate-400 space-y-1">
+                      <div>
+                        <span className="text-slate-500">Owner lock: </span>
+                        <span className="text-slate-300">
+                          {tile.chain.ownerLockHash.slice(0, 12)}…
+                        </span>
+                      </div>
+                    </div>
+                  )}
                   {isOnChain && (
                     <div className="col-span-2 bg-emerald-900/30 border border-emerald-600/40 p-2 rounded text-[10px] text-emerald-300">
                       On-chain · Geo-Wars script validates this cell
@@ -266,13 +432,12 @@ const TacticalPanel: React.FC = () => {
           </div>
         </div>
 
-        {/* Conquer bar — always pinned, never scrolled away */}
         {tile && (
           <div className="shrink-0 p-4 pt-2 border-t border-slate-700 bg-slate-800 space-y-2">
             {canRegister && (
               <button
                 type="button"
-                onClick={registerTerritoryOnChain}
+                onClick={openRegisterPreview}
                 disabled={chainPending}
                 className="w-full font-bold py-3 rounded-lg border border-sky-500/60 bg-sky-900/30 hover:bg-sky-900/50 text-sky-200 transition disabled:opacity-50"
               >
@@ -283,7 +448,7 @@ const TacticalPanel: React.FC = () => {
             )}
             <button
               type="button"
-              onClick={userConquerTile}
+              onClick={openConquerPreview}
               disabled={!canConquer && !canRegister}
               className={`w-full font-bold py-4 rounded-lg transition-all flex justify-center items-center gap-2 ${
                 canExecute
