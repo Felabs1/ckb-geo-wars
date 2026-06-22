@@ -12,7 +12,6 @@ import {
 import { nationIdFromName, nationNameFromId } from "./nationIds";
 import {
   decodeTerritoryCellData,
-  encodeTerritory,
   encodeTerritoryCellData,
   isUnclaimedOwner,
   lockHashHexToOwnerId,

@@ -1210,7 +1210,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
         setChainPending(false);
       }
     })();
-  }, [selectedHexId, showToast]);
+  }, [selectedHexId, showToast, isSimulating]);
 
   const toggleSimulation = useCallback(() => {
     setIsSimulating((prev) => {
