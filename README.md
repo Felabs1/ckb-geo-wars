@@ -96,12 +96,51 @@ and payment results.
 └──────────────────────────────┘          └──────────────────────────────┘
 ```
 
-### 4.2 Why the SDK is vendored
+### 4.2 Why the SDK is vendored (temporary)
 
-`@fikey/connect` is a private, unbuilt package inside the Fikey monorepo, and
-geo-wars is a separate repo — so the two dependency-free source files are copied
-into `client/src/fikey/` (`connect.ts`, `protocol.ts`). Keep them in sync if the
-Fikey protocol changes.
+> **This is a deliberate workaround, not the intended integration.** It exists
+> only because the Fikey repo is under a hackathon freeze and cannot be modified
+> right now. It goes away as soon as the package is published.
+
+**What it should be.** A game integrates Fikey the way it integrates any SDK:
+
+```sh
+npm install @fikey/connect
+```
+```ts
+import { createFikeyConnect } from "@fikey/connect";
+```
+
+**Why it isn't, yet.** `@fikey/connect` lives inside the Fikey monorepo and is
+still marked `"private": true`, so it cannot be installed from npm — and geo-wars
+is a *separate* repo, so it can't use a workspace link either. Publishing it
+requires editing that repo's `package.json`, which the hackathon freeze forbids.
+
+**So instead:** the two source files are copied verbatim into
+`client/src/fikey/` — `connect.ts` (the SDK) and `protocol.ts` (the postMessage
+contract). This is cheap and safe to do because the SDK has **zero runtime
+dependencies** — it's pure DOM + `postMessage` — so a copy behaves identically to
+an installed package. The only change from upstream is dropping `.js` import
+extensions for CRA/webpack resolution.
+
+**The cost.** The copies can drift. If the Fikey protocol changes, these files
+must be updated by hand, and nothing will warn you — a protocol mismatch shows up
+as a silent failure in the iframe handshake.
+
+**Migrating once Fikey is published** (the package name `@fikey/connect` is
+already available on npm, so no rename is expected):
+
+1. In the Fikey repo: drop `"private": true`, add
+   `"publishConfig": { "access": "public" }` and `"files": ["dist"]`, then
+   `npm publish --access public`.
+2. Here: `npm install @fikey/connect`
+3. Delete `client/src/fikey/connect.ts` and `client/src/fikey/protocol.ts`
+4. In `client/src/fikey/session.ts`, change
+   `from "./connect"` → `from "@fikey/connect"`
+
+`session.ts` is *not* vendored — it's this game's own Fikey configuration
+(endpoints, cap, invoice minting) and stays either way. That's why the import
+swap is a one-line change.
 
 ### 4.3 Connecting — `ConnectWallet.tsx`
 
