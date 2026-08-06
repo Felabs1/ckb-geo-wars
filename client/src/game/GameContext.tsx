@@ -57,6 +57,14 @@ import {
 } from "../chain/chainEconomy";
 import { resolveOwnerNationFromSnap } from "../chain/nationIds";
 import { stringToColor } from "./utils";
+import {
+  openGameSocket,
+  type GameSocket,
+  type ServerTile,
+  type DeltaContext,
+} from "../net/gameSocket";
+import { fikey, createInvoice } from "../fikey/session";
+import type { SettledTile } from "../chain/boardState";
 
 export interface ChainHandlers {
   syncFromChain: () => Promise<void>;
@@ -136,6 +144,16 @@ interface GameContextValue {
     fn: (tile: Tile, nations: Record<string, Nation>) => void
   ) => void;
   syncAllTileVisuals: () => void;
+  /** Live multiplayer session over the authoritative game server. */
+  liveSessionActive: boolean;
+  livePlayers: number;
+  startLiveSession: (nation: string, address?: string) => void;
+  endLiveSession: () => void;
+  /** Trigger + result of the once-per-game on-chain settlement. */
+  settleGame: () => void;
+  settlementTx: string | null;
+  /** Apply the board settled on CKB (cross-device sync). */
+  applySettledBoard: (tiles: SettledTile[], myLockHash: string | null) => void;
 }
 
 const GameContext = createContext<GameContextValue | null>(null);
@@ -198,11 +216,28 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     () => savedPledgeRef.current?.myNationColor ?? "#10b981"
   );
   const hasPledged = myNation !== "";
+
+  // --- Live multiplayer session (authoritative game server) ---
+  // When active, conquests go to the server over WebSocket and every player's
+  // board updates in real time (this replaces the demo bots + cell polling).
+  const gameSocketRef = useRef<GameSocket | null>(null);
+  const myServerIdRef = useRef<string | null>(null);
+  const liveSessionActiveRef = useRef(false);
+  const [liveSessionActive, setLiveSessionActive] = useState(false);
+  const [livePlayers, setLivePlayers] = useState(0);
+  const [settlementTx, setSettlementTx] = useState<string | null>(null);
+  /** ISOs covered by the latest CKB-settled board. Settled state is the current
+   *  game truth, so the legacy per-territory testnet sync must not overwrite it. */
+  const settledIsosRef = useRef<Set<string>>(new Set());
   const [selectedHexId, setSelectedHexId] = useState<string | null>(null);
   const [topSuperpowers, setTopSuperpowers] = useState<string[]>([]);
   const [superpowerScores, setSuperpowerScores] = useState<SuperpowerScore[]>(
     []
   );
+  // Restore the on-chain (testnet) VIEW from storage so the player's existing
+  // territory holdings show on load, exactly as before. A live Fikey session is
+  // a SEPARATE mode: entering one shows a clean live board (see startLiveSession)
+  // and the on-chain view is left intact to return to afterwards.
   const [isSimulating, setIsSimulating] = useState(
     () => sessionStorage.getItem(TESTNET_STORAGE_KEY) === "true"
   );
@@ -771,6 +806,12 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
 
   const applyChainSnapshots = useCallback(
     (snapshots: ChainTerritorySnapshot[], userLockHash: string | null) => {
+      // The live server board is authoritative during a Fikey session — never
+      // let a stale on-chain (testnet) sync overwrite it with old conquests.
+      if (liveSessionActiveRef.current) {
+        chainDebug.warn("Grid", "applyChainSnapshots skipped — live session active");
+        return;
+      }
       chainDebug.step("Grid", "applyChainSnapshots", {
         snapshotCount: snapshots.length,
         hasUserLockHash: Boolean(userLockHash),
@@ -797,6 +838,13 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
       const nextGrid = { ...gridRef.current };
 
       snapshots.forEach((snap) => {
+        // A Fiber session already settled this territory on CKB — the settled
+        // board is the current truth, so don't let the legacy per-territory cell
+        // (from the old direct-on-chain mode) overwrite it.
+        if (settledIsosRef.current.has(snap.countryIso)) {
+          chainDebug.step("Grid", `skip ${snap.countryIso} — superseded by settled board`);
+          return;
+        }
         Object.keys(nextGrid).forEach((tileId) => {
           if (normalizeMapIso(tileId) !== snap.countryIso) return;
 
@@ -1105,6 +1153,152 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     [applySuperpowers, syncAllTileVisuals]
   );
 
+  // Apply one authoritative territory update from the game server. Mirrors
+  // applyChainSnapshots, but for the live Fiber-session board (no chain fields).
+  const applyServerTile = useCallback(
+    (st: ServerTile, _ctx?: DeltaContext) => {
+      const tileId = Object.keys(gridRef.current).find(
+        (id) => normalizeMapIso(id) === normalizeMapIso(st.iso)
+      );
+      if (!tileId) return;
+      const tile = gridRef.current[tileId];
+      const isMine =
+        myServerIdRef.current != null && st.ownerId === myServerIdRef.current;
+      const color =
+        nationsRef.current[st.ownerNation]?.color ?? stringToColor(st.ownerNation);
+      const updated: Tile = {
+        ...tile,
+        ownerId: isMine ? "You" : `${st.ownerId.slice(0, 8)}…`,
+        ownerNation: st.ownerNation,
+        color,
+        price: st.price,
+      };
+      const nextGrid = { ...gridRef.current, [tileId]: updated };
+      gridRef.current = nextGrid;
+      setGrid(nextGrid);
+      applySuperpowers(nextGrid, nationsRef.current);
+      tileVisualRef.current?.(updated, nationsRef.current);
+    },
+    [applySuperpowers]
+  );
+
+  const applyServerBoard = useCallback(
+    (tiles: ServerTile[]) => {
+      tiles.forEach((t) => applyServerTile(t));
+    },
+    [applyServerTile]
+  );
+
+  /**
+   * Apply the board that was settled on CKB. This is what makes the game sync
+   * across devices: after a Fiber session settles, ANY browser reading the chain
+   * lands on the same board.
+   */
+  const applySettledBoard = useCallback(
+    (tiles: SettledTile[], myLockHash: string | null) => {
+      if (tiles.length === 0) return;
+      // Remember what the chain says is settled; the legacy testnet sync defers
+      // to these so old per-territory cells can't clobber the current state.
+      settledIsosRef.current = new Set(tiles.map((t) => normalizeMapIso(t.iso)));
+      const nextGrid = { ...gridRef.current };
+      let changed = 0;
+      for (const st of tiles) {
+        const tileId = Object.keys(nextGrid).find(
+          (id) => normalizeMapIso(id) === normalizeMapIso(st.iso)
+        );
+        if (!tileId) continue;
+        const tile = nextGrid[tileId];
+        const isMine =
+          Boolean(myLockHash) &&
+          st.ownerLockHash?.toLowerCase() === myLockHash!.toLowerCase();
+        nextGrid[tileId] = {
+          ...tile,
+          ownerId: st.ownerLockHash
+            ? isMine
+              ? "You"
+              : `${st.ownerLockHash.slice(0, 10)}…`
+            : "System",
+          ownerNation: st.nation,
+          color:
+            nationsRef.current[st.nation]?.color ??
+            (st.nation === "Unclaimed" ? tile.color : stringToColor(st.nation)),
+          price: Number(st.price) / 100_000_000,
+        };
+        changed += 1;
+      }
+      if (changed === 0) return;
+      gridRef.current = nextGrid;
+      setGrid(nextGrid);
+      applySuperpowers(nextGrid, nationsRef.current);
+      syncAllTileVisuals();
+      logTx(
+        `[CKB] Synced ${changed} settled territories from chain`,
+        "text-emerald-400 font-bold"
+      );
+    },
+    [applySuperpowers, syncAllTileVisuals, logTx]
+  );
+
+  const endLiveSession = useCallback(() => {
+    gameSocketRef.current?.close();
+    gameSocketRef.current = null;
+    myServerIdRef.current = null;
+    liveSessionActiveRef.current = false;
+    setLiveSessionActive(false);
+    setLivePlayers(0);
+    // settlementTx intentionally retained so the explorer link stays visible.
+  }, []);
+
+  /** Trigger the once-per-game on-chain settlement of the final board. */
+  const settleGame = useCallback(() => {
+    gameSocketRef.current?.settle();
+  }, []);
+
+  const startLiveSession = useCallback(
+    (nation: string, address?: string) => {
+      if (gameSocketRef.current) return;
+      // Enter a live game CLEAN: leave the deprecated testnet on-chain mode and
+      // wipe any stale board (old JoyID-era on-chain cells or demo-bot
+      // conquests). The authoritative server board is applied on top via the
+      // "board" event below.
+      setIsSimulating(false);
+      sessionStorage.setItem(TESTNET_STORAGE_KEY, "false");
+      setSettlementTx(null);
+      const fresh = JSON.parse(JSON.stringify(initialGridRef.current)) as Record<
+        string,
+        Tile
+      >;
+      gridRef.current = fresh;
+      setGrid(fresh);
+      applySuperpowers(fresh, nationsRef.current);
+      const socket = openGameSocket({
+        welcome: (id) => {
+          myServerIdRef.current = id;
+        },
+        board: (tiles) => applyServerBoard(tiles),
+        delta: (tile, ctx) => applyServerTile(tile, ctx),
+        players: (count) => setLivePlayers(count),
+        connecting: (attempt, max) =>
+          showToast(`Waking the game server… (${attempt}/${max})`, "info"),
+        rejected: (_iso, reason) => showToast(reason, "warning"),
+        settled: (txHash) => {
+          setSettlementTx(txHash);
+          showToast("Board settled on CKB", "success");
+        },
+        settleError: (reason) => showToast(`Settlement failed: ${reason}`, "error"),
+        settleInfo: (message) => showToast(message, "info"),
+        error: (message) => showToast(message, "error"),
+      });
+      gameSocketRef.current = socket;
+      liveSessionActiveRef.current = true;
+      setLiveSessionActive(true);
+      // Send the nation list so the server can map nation name -> on-chain
+      // nation_id identically when it settles ownership.
+      socket.join(nation, address, Object.keys(nationsRef.current));
+    },
+    [applyServerBoard, applyServerTile, showToast, applySuperpowers]
+  );
+
   const selectTerritory = useCallback((id: string) => {
     if (!gridRef.current[id]) return;
     setSelectedHexId(id);
@@ -1128,11 +1322,52 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     }
     const tile = gridRef.current[selectedHexId];
 
+    // Live multiplayer: each conquest is a real Fiber micro-payment (player ->
+    // game) via the pre-approved Fikey session — no popup — and only after it
+    // settles do we tell the authoritative server, which echoes the board delta
+    // to every player (including us).
+    if (liveSessionActiveRef.current && gameSocketRef.current) {
+      const socket = gameSocketRef.current;
+      const iso = tile.id;
+      const nation = myNationRef.current;
+      const cost = getConquestCost(tile);
+      void (async () => {
+        try {
+          const invoice = await createInvoice(cost, `geo-wars conquer ${iso}`);
+          const res = await fikey.pay({ invoice, amountCkb: cost });
+          if (!res.ok) throw new Error(res.error ?? "payment failed");
+          socket.conquer(iso, nation);
+        } catch (err) {
+          showToast(
+            err instanceof Error ? err.message : "Conquest payment failed",
+            "error"
+          );
+        }
+      })();
+      return;
+    }
+
     if (isSimulating && chainHandlersRef.current) {
+      const handlers = chainHandlersRef.current;
+      const homeNation = myNationRef.current;
       setChainPending(true);
-      void chainHandlersRef.current
-        .conquerTerritory(tile, myNationRef.current)
-        .catch((err: unknown) => {
+      void (async () => {
+        try {
+          // Optimistic flip: paint the conquest instantly so the player isn't
+          // staring at a frozen tile through the sign + submit round-trip. Chain
+          // truth is reconciled in the background (and on failure, below).
+          if (tile.chain) {
+            const lockHash =
+              (await handlers.getUserLockHash()) ?? tile.chain.ownerLockHash;
+            applyLocalChainConquest(
+              tile.id,
+              homeNation,
+              lockHash,
+              tile.chain.listedPriceShannons
+            );
+          }
+          await handlers.conquerTerritory(tile, homeNation);
+        } catch (err: unknown) {
           chainDebug.error("UI", "conquerTerritory handler failed", err, {
             tileId: tile.id,
           });
@@ -1140,8 +1375,12 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
             err instanceof Error ? err.message : "Conquest failed",
             "error"
           );
-        })
-        .finally(() => setChainPending(false));
+          // Revert the optimistic flip to whatever the chain actually says.
+          await handlers.syncFromChain();
+        } finally {
+          setChainPending(false);
+        }
+      })();
       return;
     }
 
@@ -1164,6 +1403,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     showToast,
     getConquestCost,
     isSimulating,
+    applyLocalChainConquest,
   ]);
 
   const registerTerritoryOnChain = useCallback(() => {
@@ -1279,9 +1519,10 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     applySuperpowers(gridRef.current, nationsRef.current);
   }, [isSimulating, applySuperpowers]);
 
-  // Demo bots only — not during L1 testnet play.
+  // Demo bots only — not during L1 testnet play, and not during a live
+  // multiplayer session (real players replace the bots).
   useEffect(() => {
-    if (isSimulating) return;
+    if (isSimulating || liveSessionActive) return;
 
     const interval = setInterval(() => {
       const bots = botsRef.current;
@@ -1325,7 +1566,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     }, 2500);
 
     return () => clearInterval(interval);
-  }, [isSimulating, playableRegionIds, executeConquest]);
+  }, [isSimulating, liveSessionActive, playableRegionIds, executeConquest]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -1379,6 +1620,13 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     toggleSimulation,
     registerTileVisualUpdate,
     syncAllTileVisuals,
+    liveSessionActive,
+    livePlayers,
+    startLiveSession,
+    endLiveSession,
+    settleGame,
+    settlementTx,
+    applySettledBoard,
   };
 
   return (

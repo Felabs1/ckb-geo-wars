@@ -39,6 +39,7 @@ const TacticalPanel: React.FC = () => {
     seasonProgress,
     isSimulating,
     chainPending,
+    liveSessionActive,
   } = useGame();
 
   const signer = ccc.useSigner();
@@ -88,10 +89,14 @@ const TacticalPanel: React.FC = () => {
     : 0;
 
   const alreadyOwned = tile?.ownerId === "You";
-  const canAfford = useChain
+  const canAfford = liveSessionActive
+    ? true // the Fikey session cap enforces spend limits during live play
+    : useChain
     ? ckbBalance !== null && ckbBalance >= conquestCost
     : wallet >= (conquestCost as number);
-  const canConquer = Boolean(tile && hasPledged && !alreadyOwned && isOnChain);
+  const canConquer = Boolean(
+    tile && hasPledged && !alreadyOwned && (isOnChain || liveSessionActive)
+  );
   const canRegister =
     Boolean(tile && hasPledged && isSimulating && !isOnChain && signer);
   const canExecute = canConquer && canAfford && !chainPending;
@@ -218,6 +223,13 @@ const TacticalPanel: React.FC = () => {
   };
 
   const openConquerPreview = useCallback(() => {
+    // Live Fikey session: conquest is a silent Fiber payment — no chain preview,
+    // no JoyID. Go straight through.
+    if (liveSessionActive) {
+      if (!canConquer) return;
+      userConquerTile();
+      return;
+    }
     if (!canExecute) return;
     if (useChain && userLockHash) {
       setFundFlowAction("conquer");
@@ -225,7 +237,7 @@ const TacticalPanel: React.FC = () => {
       return;
     }
     userConquerTile();
-  }, [canExecute, useChain, userLockHash, userConquerTile]);
+  }, [liveSessionActive, canConquer, canExecute, useChain, userLockHash, userConquerTile]);
 
   const openRegisterPreview = useCallback(() => {
     if (!canRegister || chainPending) return;
@@ -434,7 +446,7 @@ const TacticalPanel: React.FC = () => {
 
         {tile && (
           <div className="shrink-0 p-4 pt-2 border-t border-slate-700 bg-slate-800 space-y-2">
-            {canRegister && (
+            {canRegister && !liveSessionActive && (
               <button
                 type="button"
                 onClick={openRegisterPreview}
@@ -480,19 +492,23 @@ const TacticalPanel: React.FC = () => {
                   ? "WAITING FOR CKB…"
                   : !hasPledged
                     ? "PLEDGE ALLEGIANCE FIRST"
-                    : !isSimulating
-                      ? "ENABLE TESTNET MODE ON MAP"
-                      : !isOnChain
-                        ? "REGISTER ON CHAIN FIRST"
-                        : !signer
-                          ? "CONNECT JOYID"
-                          : alreadyOwned
-                            ? "ALREADY SECURED"
-                            : !canAfford
-                              ? useChain
-                                ? `NEED ${formatCost()} CKB`
-                                : `NEED $${(conquestCost as number).toFixed(3)} (HAVE $${wallet.toFixed(3)})`
-                              : `CONQUER (${formatCost()})`}
+                    : liveSessionActive
+                      ? alreadyOwned
+                        ? "ALREADY SECURED"
+                        : `CONQUER (${formatCost()})`
+                      : !isSimulating
+                        ? "ENTER GAME TO PLAY"
+                        : !isOnChain
+                          ? "REGISTER ON CHAIN FIRST"
+                          : !signer
+                            ? "CONNECT JOYID"
+                            : alreadyOwned
+                              ? "ALREADY SECURED"
+                              : !canAfford
+                                ? useChain
+                                  ? `NEED ${formatCost()} CKB`
+                                  : `NEED $${(conquestCost as number).toFixed(3)} (HAVE $${wallet.toFixed(3)})`
+                                : `CONQUER (${formatCost()})`}
               </span>
             </button>
           </div>

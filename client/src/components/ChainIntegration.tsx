@@ -12,6 +12,9 @@ import {
   waitForIndexer,
 } from "../chain";
 import { TESTNET_EXPLORER_TX } from "../chain/config";
+import { fetchSettledBoard } from "../chain/boardState";
+import { wakeGameServer } from "../net/gameSocket";
+import { fikey } from "../fikey/session";
 import { useGame } from "../game/GameContext";
 import { Tile } from "../game/types";
 
@@ -33,6 +36,9 @@ const ChainIntegration: React.FC = () => {
     showChainToast,
     logChainTx,
     gridReady,
+    applySettledBoard,
+    settlementTx,
+    liveSessionActive,
   } = useGame();
 
   const userLockHashRef = useRef<string | null>(null);
@@ -176,9 +182,12 @@ const ChainIntegration: React.FC = () => {
         "text-emerald-400 font-bold"
       );
       showChainToast(`${tile.name} registered on chain`, "success");
-      chainDebug.step("Register", "waiting for indexer…");
-      await waitForIndexer();
-      await syncFromChain("post-register");
+      // Reconcile in the background so registering doesn't block the UI on a
+      // fixed indexer sleep + full re-scan.
+      void (async () => {
+        await waitForIndexer(3000);
+        await syncFromChain("post-register");
+      })();
       return txHash;
     },
     [
@@ -205,7 +214,6 @@ const ChainIntegration: React.FC = () => {
       }
 
       await refreshUserIdentity();
-      await syncFromChain("pre-conquer");
 
       const buyerLockHash = userLockHashRef.current;
       if (!buyerLockHash) {
@@ -256,9 +264,14 @@ const ChainIntegration: React.FC = () => {
         "text-emerald-400 font-bold"
       );
       showChainToast(`Conquest submitted for ${tile.name}`, "success");
-      chainDebug.step("Conquer", "waiting for indexer…");
-      await waitForIndexer();
-      await syncFromChain("post-conquer");
+
+      // Reconcile with chain truth in the BACKGROUND. The UI already shows the
+      // conquest optimistically, so we no longer block the player on a fixed
+      // indexer sleep + a full re-scan before they can act again.
+      void (async () => {
+        await waitForIndexer(3000);
+        await syncFromChain("post-conquer");
+      })();
 
       return result;
     },
@@ -279,7 +292,53 @@ const ChainIntegration: React.FC = () => {
       "Bridge",
       "Geo-Wars L1 debug enabled — filter DevTools console by \"GeoWars\""
     );
+    // Nudge the game server awake on page load. On a free PaaS tier it spins
+    // down when idle, so warming it here means it is ready by the time the
+    // player finishes connecting their wallet and hits Enter Game.
+    wakeGameServer();
   }, []);
+
+  /**
+   * Sync the settled board from CKB. This is the cross-device guarantee: after a
+   * Fiber session settles, opening the game anywhere reads the same board from
+   * chain. Runs on load and again whenever a settlement lands, but never during
+   * a live session (the game server is authoritative while playing).
+   */
+  useEffect(() => {
+    if (!client || !gridReady || liveSessionActive) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const settled = await fetchSettledBoard(client);
+        if (cancelled || !settled) {
+          chainDebug.step("Settled", settled ? "cancelled" : "no settled board on chain yet");
+          return;
+        }
+        // Match "You" by comparing the settled owner against our own lock hash.
+        let myLockHash: string | null = null;
+        const account = fikey.getAccount();
+        if (account?.address) {
+          try {
+            myLockHash = (await ccc.Address.fromString(account.address, client)).script.hash();
+          } catch {
+            myLockHash = null;
+          }
+        }
+        if (cancelled) return;
+        chainDebug.step("Settled", `applying ${settled.tiles.length} settled tiles`, {
+          settledAt: new Date(settled.ts).toISOString(),
+        });
+        applySettledBoard(settled.tiles, myLockHash);
+      } catch (err) {
+        chainDebug.error("Settled", "failed to read settled board", err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // isSimulating is a dependency so that engaging the legacy testnet mode
+    // re-applies the settled board on top of the old per-territory cells.
+  }, [client, gridReady, liveSessionActive, settlementTx, isSimulating, applySettledBoard]);
 
   useEffect(() => {
     chainDebug.step("Bridge", "registerChainHandlers");

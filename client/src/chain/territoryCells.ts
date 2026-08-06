@@ -224,10 +224,32 @@ export async function bootstrapTerritoryOnChain(
 async function resolveLiveTerritoryForConquest(
   client: ccc.Client,
   tile: Tile,
+  cachedOutPoint?: { txHash: string; index: number },
   maxAttempts = 5
 ): Promise<{ snap: ChainTerritorySnapshot; live: ccc.Cell }> {
   const iso = normalizeMapIso(tile.id);
   chainDebug.step("Conquer", `resolveLiveTerritoryForConquest(${tile.name} / ${iso})`);
+
+  // Fast path: we already know this territory's cell outpoint from the last
+  // sync, so read it directly instead of scanning every Geo-Wars cell on chain.
+  if (cachedOutPoint) {
+    const live = await client.getCellLive(cachedOutPoint, true, true);
+    const raw = live ? readCellData(live, "resolveLiveTerritoryForConquest/cached") : null;
+    const decoded = raw ? decodeTerritoryCellData(raw) : null;
+    if (live && decoded) {
+      chainDebug.step("Conquer", "resolved via cached outPoint (no scan)", cachedOutPoint);
+      const snap: ChainTerritorySnapshot = {
+        countryIso: iso,
+        outPoint: cachedOutPoint,
+        listedPriceShannons: decoded.price,
+        ownerLockHash: ownerIdToHex(decoded.ownerId),
+        nationId: decoded.nationId,
+        isUnclaimed: isUnclaimedOwner(decoded.ownerId),
+      };
+      return { snap, live };
+    }
+    chainDebug.warn("Conquer", "cached outPoint stale/spent — falling back to scan", cachedOutPoint);
+  }
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     chainDebug.step("Conquer", `live lookup attempt ${attempt + 1}/${maxAttempts}`);
@@ -285,7 +307,11 @@ export async function conquerTerritoryOnChain(
     nationCount: nationNames.length,
   });
 
-  const { snap, live } = await resolveLiveTerritoryForConquest(client, tile);
+  const { snap, live } = await resolveLiveTerritoryForConquest(
+    client,
+    tile,
+    tile.chain?.outPoint
+  );
 
   const raw = readCellData(live, "conquerTerritoryOnChain");
   if (!raw) {

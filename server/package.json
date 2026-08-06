@@ -1,0 +1,21 @@
+{
+  "name": "geo-wars-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Authoritative real-time game server for CKB Geo-Wars (Fiber session play).",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/geo-server.js",
+    "dev": "tsc && node dist/geo-server.js"
+  },
+  "dependencies": {
+    "@ckb-ccc/core": "^1.16.1",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.5.12",
+    "typescript": "^5.5.0"
+  }
+}
