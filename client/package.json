@@ -29,6 +29,18 @@
     "extends": [
       "react-app",
       "react-app/jest"
+    ],
+    "overrides": [
+      {
+        "files": ["src/**/*.{ts,tsx}"],
+        "excludedFiles": ["src/fikey/**", "src/**/*.test.{ts,tsx}"],
+        "rules": {
+          "max-lines-per-function": [
+            "warn",
+            { "max": 10, "skipBlankLines": true, "skipComments": true, "IIFEs": true }
+          ]
+        }
+      }
     ]
   },
   "browserslist": {
