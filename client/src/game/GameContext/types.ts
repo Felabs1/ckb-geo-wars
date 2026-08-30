@@ -10,18 +10,8 @@ import type {
   ToastType,
   TxLogEntry,
 } from "../types";
-import type { ChainTerritorySnapshot } from "../../chain";
 import type { FundFlowRecord, FundFlowTransfer } from "../fundFlowTypes";
-import type { ChainConquestBreakdown } from "../../chain/chainEconomy";
 import type { SettledTile } from "../../chain/boardState";
-import type { ConquestResult } from "../../chain/territoryCells";
-
-export interface ChainHandlers {
-  syncFromChain: () => Promise<void>;
-  bootstrapTerritory: (tile: Tile) => Promise<string>;
-  conquerTerritory: (tile: Tile, homeNation: string) => Promise<ConquestResult>;
-  getUserLockHash: () => Promise<string | null>;
-}
 
 export interface GameContextValue {
   wallet: number;
@@ -55,31 +45,9 @@ export interface GameContextValue {
   switchNation: (nationName: string, color: string, fee: number) => boolean;
   selectTerritory: (id: string) => void;
   userConquerTile: () => void;
-  registerTerritoryOnChain: () => void;
-  registerChainHandlers: (handlers: ChainHandlers | null) => void;
-  applyChainSnapshots: (snapshots: ChainTerritorySnapshot[], userLockHash: string | null) => void;
-  applyLocalChainConquest: (
-    tileId: string,
-    homeNation: string,
-    userLockHash: string,
-    listedPriceShannons: bigint
-  ) => void;
-  recordChainConquestEconomics: (params: {
-    tileName: string;
-    tileId: string;
-    breakdown: ChainConquestBreakdown;
-    wasUnclaimed: boolean;
-    victimNation: string;
-    buyerLockHash: string;
-    buyerAddress?: string | null;
-    victimOwnerLockHash: string | null;
-    sellerPayoutOnChain?: bigint;
-  }) => void;
-  prependOnChainFundFlow: (params: { title: string; txHash: string; onChainTransfers: FundFlowTransfer[] }) => void;
   recordFundFlow: (record: FundFlowRecord) => void;
   showChainToast: (message: string, type: ToastType) => void;
   logChainTx: (message: string, colorClass: string) => void;
-  toggleSimulation: () => void;
   registerTileVisualUpdate: (fn: (tile: Tile, nations: Record<string, Nation>) => void) => void;
   syncAllTileVisuals: () => void;
   /** Live multiplayer session over the authoritative game server. */

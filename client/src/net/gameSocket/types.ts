@@ -13,6 +13,18 @@ export interface DeltaContext {
   listedPrice: number;
 }
 
+/** A server-computed price + real Fiber invoice, held for this player alone
+ *  for a short window (see server/src/geo-server/quotes/). Pay it, then send
+ *  `conquer` with this exact `paymentHash` — a bare conquer with no matching
+ *  quote is rejected. */
+export interface Quote {
+  iso: string;
+  priceShannons: bigint;
+  invoice: string;
+  paymentHash: string;
+  expiresAt: number;
+}
+
 export interface GameSocketEvents {
   /** Connected to the game server. */
   open(): void;
@@ -40,7 +52,11 @@ export interface GameSocketEvents {
 
 export interface GameSocket {
   join(nation: string, address?: string, nations?: string[]): void;
-  conquer(iso: string, nation: string): void;
+  /** Ask the server to price + reserve a tile and mint a real invoice. Rejects
+   *  if the server refuses (tile contested, invalid request) or times out. */
+  requestQuote(iso: string, nation: string): Promise<Quote>;
+  /** Claim a tile paid for under `quote.paymentHash`. */
+  conquer(iso: string, nation: string, paymentHash: string): void;
   /** Request the once-per-game on-chain settlement of the final board. */
   settle(): void;
   close(): void;

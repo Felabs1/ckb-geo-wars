@@ -1,4 +1,4 @@
-import { SettledBoard } from "./types";
+import { SettledTile } from "./types";
 import { checkMagicAndVersion } from "./checkMagicAndVersion";
 import { createCursor } from "./Cursor";
 import { readNations } from "./readNations";
@@ -10,11 +10,14 @@ import { readTiles } from "./readTiles";
  * steps share a single mutable byte cursor threaded field-by-field. Each field
  * read is its own file, but the orchestration below stays as one function
  * rather than being forced under 10 lines — splitting the sequential cursor
- * advances further would obscure the byte layout, not clarify it. Must stay in
- * sync with server/src/boardState.ts.
+ * advances further would obscure the byte layout, not clarify it.
+ *
+ * READ ONLY — v1's tile shape already matches SettledTile exactly (owner was
+ * always just a hash), so decoding it needs no upconversion step; it's just
+ * missing a ledger, which the dispatcher supplies as empty.
  */
 // eslint-disable-next-line max-lines-per-function -- documented bounded exception above
-export function decodeSettledBoard(bytes: Uint8Array): SettledBoard | null {
+export function decodeSettledBoardV1(bytes: Uint8Array): { ts: number; tiles: SettledTile[] } | null {
   try {
     if (!checkMagicAndVersion(bytes)) return null;
     const cursor = createCursor(bytes, 5);

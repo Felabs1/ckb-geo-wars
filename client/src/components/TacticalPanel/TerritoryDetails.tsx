@@ -9,13 +9,12 @@ interface TerritoryDetailsProps {
   listedDisplay: string;
   costDisplay: string;
   isDiscounted: boolean;
-  isOnChain: boolean;
 }
 
 const TerritoryDetails: React.FC<TerritoryDetailsProps> = (p) => (
   <div className="space-y-2">
     <TerritoryRegionRow name={p.tile.name} />
-    <TerritoryStatsGrid tile={p.tile} ownerColor={p.ownerColor} listedDisplay={p.listedDisplay} costDisplay={p.costDisplay} isDiscounted={p.isDiscounted} isOnChain={p.isOnChain} />
+    <TerritoryStatsGrid tile={p.tile} ownerColor={p.ownerColor} listedDisplay={p.listedDisplay} costDisplay={p.costDisplay} isDiscounted={p.isDiscounted} />
   </div>
 );
 

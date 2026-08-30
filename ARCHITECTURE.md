@@ -1,5 +1,13 @@
 # CKB Geo-Wars: System Architecture & Game Design
 
+> **⚠️ This document is out of date.** It describes an earlier design —
+> Spore DOBs, JoyID, and a vanilla-JS Canvas frontend — none of which matches
+> the code. The game today is a React client, the **Fikey** wallet, Fiber
+> payment channels for play, and a single settled board cell on CKB.
+>
+> See `README.md` for what is actually built, and
+> `.claude/plans/` for the hardening plan that supersedes this file.
+
 ## 1. High-Level Overview
 
 CKB Geo-Wars is a decentralized, geo-political simulation and yield-farming game built on the Nervos CKB blockchain. It utilizes the UTXO model for state management, Spore DOBs for true digital ownership, and JoyID for frictionless onboarding. The game operates as a "Tri-Party Flywheel," structurally aligning the economic incentives of the players, the protocol, and the network layer.

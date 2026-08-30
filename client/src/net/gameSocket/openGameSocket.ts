@@ -2,7 +2,8 @@ import { GameSocket, GameSocketEvents } from "./types";
 import { GEO_WS_URL } from "./GEO_WS_URL";
 import { wakeGameServer } from "./wakeGameServer";
 import { parseServerMessage } from "./parseServerMessage";
-import { dispatchServerEvent } from "./dispatchServerEvent";
+import { routeIncomingMessage } from "./routeIncomingMessage";
+import { awaitQuote } from "./pendingQuotes";
 
 /**
  * Bounded exception (see refactor plan): a stateful factory where `connect`,
@@ -59,14 +60,18 @@ export function openGameSocket(events: Partial<GameSocketEvents>): GameSocket {
 
   const onMessage = (e: MessageEvent) => {
     const msg = parseServerMessage(e.data);
-    if (msg) dispatchServerEvent(events, msg);
+    if (msg) routeIncomingMessage(events, msg);
   };
 
   connect();
 
   return {
     join: (nation, address, nations) => send({ t: "join", nation, address, nations }),
-    conquer: (iso, nation) => send({ t: "conquer", iso, nation }),
+    requestQuote: (iso, nation) => {
+      send({ t: "quote", iso, nation });
+      return awaitQuote(iso);
+    },
+    conquer: (iso, nation, paymentHash) => send({ t: "conquer", iso, nation, paymentHash }),
     settle: () => send({ t: "settle" }),
     close() {
       closedByUs = true;

@@ -6,7 +6,9 @@ import { buildHealthzResponse } from "./buildHealthzResponse.js";
 // answer those checks with 426 Upgrade Required and be marked unhealthy.
 export function handleHttpRequest(req: IncomingMessage, res: ServerResponse): void {
   if (req.url === "/healthz" || req.url === "/") {
-    res.writeHead(200, { "content-type": "application/json" });
+    // CORS: the browser reads stateTypeArgs from here to locate the settled
+    // board cell, and the client is served from a different origin (Vercel).
+    res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" });
     res.end(JSON.stringify(buildHealthzResponse()));
     return;
   }

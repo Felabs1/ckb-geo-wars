@@ -7,7 +7,9 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/geo-server.js",
-    "dev": "tsc && node dist/geo-server.js"
+    "dev": "tsc && node dist/geo-server.js",
+    "discover-state": "node dist/scripts/discoverState.js",
+    "verify": "node dist/scripts/verifySettlement.js"
   },
   "dependencies": {
     "@ckb-ccc/core": "^1.16.1",

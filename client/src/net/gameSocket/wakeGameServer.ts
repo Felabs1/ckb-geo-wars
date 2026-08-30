@@ -1,4 +1,4 @@
-import { GEO_WS_URL } from "./GEO_WS_URL";
+import { GEO_HTTP_URL } from "./GEO_HTTP_URL";
 
 /**
  * Nudge the server awake over HTTP before opening the socket. Free PaaS tiers
@@ -6,6 +6,5 @@ import { GEO_WS_URL } from "./GEO_WS_URL";
  * this the first WebSocket attempt just fails and the player sees an error.
  */
 export function wakeGameServer(): void {
-  const httpUrl = GEO_WS_URL.replace(/^ws/, "http");
-  void fetch(`${httpUrl.replace(/\/$/, "")}/healthz`, { mode: "no-cors" }).catch(() => {});
+  void fetch(`${GEO_HTTP_URL}/healthz`, { mode: "no-cors" }).catch(() => {});
 }

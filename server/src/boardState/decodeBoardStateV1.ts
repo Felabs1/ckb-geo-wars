@@ -1,4 +1,4 @@
-import { BoardState } from "./types.js";
+import { V1BoardState } from "./v2/V1BoardState.js";
 import { checkMagicAndVersion } from "./checkMagicAndVersion.js";
 import { createCursor } from "./Cursor.js";
 import { readNations } from "./readNations.js";
@@ -10,10 +10,13 @@ import { readTiles } from "./readTiles.js";
  * steps share a single mutable byte cursor threaded field-by-field. Each field
  * read is its own file, but the orchestration below stays as one function
  * rather than being forced under 10 lines — splitting the sequential cursor
- * advances further would obscure the byte layout, not clarify it. Must stay in
- * sync with client/src/chain/boardState/decodeSettledBoard.ts.
+ * advances further would obscure the byte layout, not clarify it.
+ *
+ * READ ONLY — v1 is decode-only now, kept solely so a pre-migration cell can
+ * still be found and upconverted (see v2/upconvertV1.ts). Nothing encodes v1
+ * any more.
  */
-export function decodeBoardState(bytes: Uint8Array): BoardState | null {
+export function decodeBoardStateV1(bytes: Uint8Array): V1BoardState | null {
   try {
     if (!checkMagicAndVersion(bytes)) return null;
     const cursor = createCursor(bytes, 5);

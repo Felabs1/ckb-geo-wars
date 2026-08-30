@@ -40,17 +40,18 @@ ckb-geo-wars/
 │       │   ├── connect.ts       vendored @fikey/connect SDK
 │       │   ├── protocol.ts      vendored postMessage contract
 │       │   └── session.ts       Fikey singleton, invoices, config
-│       ├── net/gameSocket.ts  WebSocket client for the game server
-│       ├── chain/             CKB reads/writes
-│       │   ├── boardState.ts    reads the settled board from L1
-│       │   └── territoryCells.ts legacy per-territory L1 mode
+│       ├── net/gameSocket/    WebSocket client for the game server
+│       ├── chain/             CKB reads
+│       │   ├── boardState/      reads the settled board from L1
+│       │   └── format/          ISO + shannon display helpers
 │       ├── game/              game rules, economy, tribute, state
 │       └── components/        UI (map, panels, wallet button)
 ├── server/                    authoritative game server (Node + ws)
 │   └── src/
-│       ├── geo-server.ts        WS protocol + live board
-│       ├── settlement.ts        writes the final board to CKB
-│       └── boardState.ts        the on-chain state cell + encoding
+│       ├── geo-server.ts        entry point (WS protocol + live board)
+│       ├── geo-server/          socket handlers + authoritative board
+│       ├── settlement/          writes the final board to CKB
+│       └── boardState/          the on-chain state cell + encoding
 └── ckb_geo_wars_contract/     Rust type script (CKB VM)
 ```
 
@@ -238,18 +239,47 @@ expensive and unable to express an arbitrary final board. One state cell holds
 the entire board, always succeeds, and is **re-spent** on each settlement — so
 only the first settlement costs capacity; later ones are just fees.
 
-### 5.2 Where it lives
-
-A deterministic address, so there is nothing to configure:
+### 5.2 Where it lives, and who may rewrite it
 
 ```
-lock = AlwaysSuccess with fixed args 0x47454f5753543031 ("GEOWST01")
-type = none
+lock = secp256k1_blake160 of the settlement key   → only the settler can spend it
+type = Type ID (RFC 0022)                         → exactly one such cell can exist
 data = compact binary board (below)
 ```
 
-Server and browser derive the identical script and find the cell with one
-indexer query.
+**This replaced an `AlwaysSuccess` lock with fixed args `"GEOWST01"` and no type
+script.** That cell was spendable by *anyone* on testnet, so any user could
+rewrite the entire board — every tile, owner and price — and both the server (on
+boot) and every browser (on load) would read it back as truth. The lock closes
+that. The Type ID closes the second half: without it, an attacker can still
+*create* a decoy cell at the settler's lock and win the "newest timestamp" race.
+
+Be explicit about the trade-off: the board is now centrally controlled by the
+settlement key. That was already true in practice — the game server is
+authoritative — so this makes it honest rather than open. Multi-sig is the
+follow-up, and should land before real value moves.
+
+**Finding the cell.** Type ID args are only knowable once the cell exists, so
+discovery walks a fallback chain, most trustworthy first:
+
+| # | Source | Trust |
+|---|---|---|
+| 1 | `GEO_STATE_TYPE_ARGS` / `REACT_APP_GEO_STATE_TYPE_ARGS` | trustless — Type ID guarantees uniqueness |
+| 2 | the game server's `/healthz` (`stateTypeArgs`) | trusts the server to name the right cell |
+| 3 | the legacy `AlwaysSuccess` cell | migration only — carried into the new cell by the next settlement |
+
+After each settlement the server prints the value to pin:
+
+```
+[settle] state cell Type ID args (newly minted): 0x…
+[settle]   server: GEO_STATE_TYPE_ARGS=0x…
+[settle]   client: REACT_APP_GEO_STATE_TYPE_ARGS=0x…
+```
+
+**Migrating an existing board is automatic:** the old cell is `AlwaysSuccess`, so
+the server can spend it itself. The next settlement reads the old board, consumes
+that cell, and writes the same board into the new locked one. Pin the printed
+args afterwards.
 
 ### 5.3 Encoding (v1)
 
@@ -264,7 +294,7 @@ nations are stored once and referenced by index, making each tile 12 bytes:
 ```
 
 `0xFF` means "none" (unclaimed owner / nation). Kept in sync between
-`server/src/boardState.ts` and `client/src/chain/boardState.ts`.
+`server/src/boardState/` and `client/src/chain/boardState/`.
 
 ### 5.4 Cross-device sync
 
@@ -318,9 +348,11 @@ the rules. Note what is **not** enforced: payment routing to the previous owner,
 and a witness binding the buyer's signature to `owner_id`. Both are listed as
 next milestones in the contract README.
 
-This legacy per-territory mode is still reachable via **"Engage Testnet (L1)"**
-in the UI. The settled board takes precedence over these cells, so old
-per-territory records can't clobber the current game state.
+**This per-territory mode has been retired.** It was unreachable from the UI
+once Fikey replaced JoyID (the client had no CKB signer left), and its code
+has been removed. The deployed script and the cells it created still exist on
+testnet, but nothing reads or writes them. Ownership now lives solely in the
+settled board cell described in §5.
 
 ---
 
@@ -372,10 +404,15 @@ localhost URLs, then start the Fikey services per that repo's README.
 |---|---|---|
 | `GEO_SETTLE_KEY` | yes* | Raw testnet private key (`0x…`) that signs settlement |
 | `GEO_SETTLE_KEY_FILE` | yes* | Alternative: path to a key file (accepts fnn `exported-key`) |
+| `GEO_STATE_TYPE_ARGS` | no | Type ID args of the state cell (§5.2). Unpinned, discovery falls back to a lock search a decoy could poison — pin it once the first settlement prints it |
 | `CKB_RPC_URL` | no | Default `https://testnet.ckbapp.dev/` |
 | `PORT` | no | Injected by the host; defaults to 8792 |
 
 \* one of the two. Without it, games play fine but settlement fails.
+
+The settlement key now owns the state cell, so **changing it orphans the board**:
+the new key cannot spend the old cell. Migrate deliberately (settle with the old
+key, then move) rather than by swapping the env var.
 
 **Client** (CRA inlines these at **build** time — changing one needs a rebuild)
 
@@ -385,6 +422,7 @@ localhost URLs, then start the Fikey services per that repo's README.
 | `REACT_APP_FIKEY_WALLET_URL` | Defaults to the hosted keychain |
 | `REACT_APP_FIKEY_RELAY_URL` | Defaults to the hosted relay |
 | `REACT_APP_FIKEY_RECEIVER_PUBKEY` | Auto-discovered; set only to pin a node |
+| `REACT_APP_GEO_STATE_TYPE_ARGS` | Type ID args of the settled-board cell (§5.2). Auto-discovered from `/healthz`; set to make board discovery trustless |
 
 ---
 

@@ -1,18 +1,17 @@
 import React from "react";
 
 interface StatusLineProps {
-  isSimulating: boolean;
+  liveSession: boolean;
   hasPledged: boolean;
   myNation: string;
 }
 
-const StatusLine: React.FC<StatusLineProps> = ({ isSimulating, hasPledged, myNation }) => (
+const StatusLine: React.FC<StatusLineProps> = ({ liveSession, hasPledged, myNation }) => (
   <div className="text-[10px] text-slate-400 font-mono flex items-center gap-2">
-    <span className={`w-2 h-2 rounded-full ${isSimulating ? "bg-emerald-500" : "bg-amber-500"}`} />
+    <span className={`w-2 h-2 rounded-full ${liveSession ? "bg-emerald-500" : "bg-amber-500"}`} />
     <span>
-      {hasPledged ? `SEASON 1 · ${myNation.toUpperCase()}` : "TESTNET: STANDBY · UNPLEDGED"}
-      {isSimulating && hasPledged && <span className="text-emerald-400"> · L1 LINKED</span>}
-      {isSimulating && !hasPledged && <span className="text-emerald-400"> · CHAIN READY</span>}
+      {hasPledged ? `SEASON 1 · ${myNation.toUpperCase()}` : "SANDBOX · UNPLEDGED"}
+      {liveSession && <span className="text-emerald-400"> · FIBER LIVE</span>}
     </span>
   </div>
 );

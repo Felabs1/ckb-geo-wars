@@ -10,7 +10,6 @@ interface SettledBoardSyncDeps {
   gridReady: boolean;
   liveSessionActive: boolean;
   settlementTx: string | null;
-  isSimulating: boolean;
   applySettledBoard: ApplySettledBoardFn;
 }
 
@@ -19,10 +18,6 @@ interface SettledBoardSyncDeps {
  * Fiber session settles, opening the game anywhere reads the same board from
  * chain. Runs on load and again whenever a settlement lands, but never during
  * a live session (the game server is authoritative while playing).
- *
- * `isSimulating` is a dependency (though unused in the body) so that engaging
- * the legacy testnet mode re-applies the settled board on top of the old
- * per-territory cells.
  */
 export function useSettledBoardSyncEffect(deps: SettledBoardSyncDeps): void {
   useEffect(() => {
@@ -33,5 +28,5 @@ export function useSettledBoardSyncEffect(deps: SettledBoardSyncDeps): void {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- deps.* refs/setters are stable; array matches original recreation semantics
-  }, [deps.client, deps.gridReady, deps.liveSessionActive, deps.settlementTx, deps.isSimulating, deps.applySettledBoard]);
+  }, [deps.client, deps.gridReady, deps.liveSessionActive, deps.settlementTx, deps.applySettledBoard]);
 }

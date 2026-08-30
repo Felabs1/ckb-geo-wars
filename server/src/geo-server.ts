@@ -22,6 +22,7 @@ import { handleHttpRequest } from "./geo-server/handleHttpRequest.js";
 import { registerSocketHandlers } from "./geo-server/registerSocketHandlers.js";
 import { reapDeadConnections } from "./geo-server/reapDeadConnections.js";
 import { bootstrapBoardFromChain } from "./geo-server/bootstrapBoardFromChain.js";
+import { expireQuotes } from "./geo-server/quotes/index.js";
 
 /**
  * Bounded exception (see refactor plan): this file is deliberately kept as a
@@ -41,6 +42,9 @@ wss.on("connection", registerSocketHandlers);
 
 // Reap dead connections so a vanished player is dropped promptly.
 setInterval(() => reapDeadConnections(wss), 15_000);
+
+// Drop reservations abandoned by a player who quoted and never paid.
+setInterval(expireQuotes, 15_000);
 
 // Bind 0.0.0.0 so it is reachable inside a container (Render/Fly/Docker).
 httpServer.listen(PORT, "0.0.0.0", () => {

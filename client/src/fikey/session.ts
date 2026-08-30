@@ -1,11 +1,13 @@
 /**
  * Fikey session singleton for CKB Geo-Wars.
  *
- * The player connects Fikey (no JoyID), approves a spending cap once ("enter
- * game" = startSession), then every conquest is a silent Fiber micro-payment
- * (createInvoice on the game's receiver node via the relay, then fikey.pay).
- * At close, cashOut returns the unspent budget to the player's own CKB address;
- * final territory state + payouts settle on CKB via the game server (Phase 3).
+ * The player connects Fikey, approves a spending cap once ("enter
+ * game" = startSession), then every conquest is a silent Fiber micro-payment:
+ * the game server quotes a price and mints the invoice (see
+ * net/gameSocket's requestQuote), the client pays it via fikey.pay, and
+ * conquer() references that payment. At close, cashOut returns the unspent
+ * budget to the player's own CKB address; final territory state + payouts
+ * settle on CKB via the game server.
  */
 import { createFikeyConnect, type FikeySession } from "./connect";
 
@@ -52,40 +54,3 @@ export const fikey = createFikeyConnect({
   walletUrl: WALLET_URL,
   appName: "CKB Geo-Wars",
 });
-
-interface NewInvoiceResult {
-  invoice_address: string;
-}
-
-/**
- * Mint a fresh Fiber invoice on the game's receiver node (via the relay's
- * whitelisted /rpc-receiver), for the given CKB amount. One invoice per payment.
- */
-export async function createInvoice(
-  amountCkb: number,
-  description: string
-): Promise<string> {
-  // amounts here are small (per-conquest), well within Number-safe range.
-  const shannons = Math.round(amountCkb * 100_000_000);
-  const res = await fetch(`${RELAY_URL}/rpc-receiver`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      id: Date.now(),
-      jsonrpc: "2.0",
-      method: "new_invoice",
-      params: [
-        { amount: `0x${shannons.toString(16)}`, currency: "Fibt", description },
-      ],
-    }),
-  });
-  const data = (await res.json()) as {
-    result?: NewInvoiceResult;
-    error?: { message: string };
-  };
-  if (data.error) throw new Error(data.error.message);
-  if (!data.result?.invoice_address) {
-    throw new Error("new_invoice returned no invoice_address");
-  }
-  return data.result.invoice_address;
-}

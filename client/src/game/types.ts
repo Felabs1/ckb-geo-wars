@@ -23,7 +23,6 @@ export interface Tile {
   color: string;
   price: number;
   /** Set when this map country has a live Geo-Wars cell on testnet. */
-  chain?: ChainCellRef;
 }
 
 export interface Bot {

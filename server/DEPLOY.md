@@ -62,11 +62,18 @@ rather than an error. An active game keeps the service awake.
 ```sh
 curl https://<your-service>.onrender.com/healthz
 # {"ok":true,"service":"geo-wars-game-server","players":0,
-#  "territories":N,"settlementConfigured":true,"settledTx":null}
+#  "territories":N,"settlementConfigured":true,"settledTx":null,
+#  "stateTypeArgs":"0x…"}
 ```
 
 `settlementConfigured: true` confirms the key was picked up — if it is `false`,
 settlement will fail at the end of a game.
+
+`stateTypeArgs` is the Type ID of the settled-board cell (README §5.2). It is
+`null` until the first settlement. Once it has a value, pin it as
+`GEO_STATE_TYPE_ARGS` here and `REACT_APP_GEO_STATE_TYPE_ARGS` in the client
+build — that is what makes board discovery tamper-proof rather than
+"trust whatever this endpoint says".
 
 ## Alternative: VPS behind Caddy
 

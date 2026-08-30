@@ -21,15 +21,10 @@ import { useSyncAllTileVisuals } from "./commands/useSyncAllTileVisuals";
 import { useProcessImperialTribute } from "./commands/useProcessImperialTribute";
 import { useResetSeason } from "./commands/useResetSeason";
 import { useRecordFundFlow } from "./commands/useRecordFundFlow";
-import { usePrependOnChainFundFlow } from "./commands/usePrependOnChainFundFlow";
 import { useExecuteConquest } from "./commands/useExecuteConquest";
 import { useInitGrid } from "./commands/useInitGrid";
 import { usePledgeNation } from "./commands/usePledgeNation";
 import { useSwitchNation } from "./commands/useSwitchNation";
-import { useRegisterChainHandlers } from "./commands/useRegisterChainHandlers";
-import { useApplyChainSnapshots } from "./commands/useApplyChainSnapshots";
-import { useRecordChainConquestEconomics } from "./commands/useRecordChainConquestEconomics";
-import { useApplyLocalChainConquest } from "./commands/useApplyLocalChainConquest";
 import { useApplyServerTile } from "./commands/useApplyServerTile";
 import { useApplyServerBoard } from "./commands/useApplyServerBoard";
 import { useApplySettledBoard } from "./commands/useApplySettledBoard";
@@ -38,8 +33,6 @@ import { useSettleGame } from "./commands/useSettleGame";
 import { useStartLiveSession } from "./commands/useStartLiveSession";
 import { useSelectTerritory } from "./commands/useSelectTerritory";
 import { useUserConquerTile } from "./commands/useUserConquerTile";
-import { useRegisterTerritoryOnChain } from "./commands/useRegisterTerritoryOnChain";
-import { useToggleSimulation } from "./commands/useToggleSimulation";
 import { useRegisterTileVisualUpdate } from "./commands/useRegisterTileVisualUpdate";
 
 import { useSeasonTickEffect } from "./effects/useSeasonTickEffect";
@@ -83,16 +76,11 @@ export function useGameEngine() {
   const processImperialTribute = useProcessImperialTribute({ myNationRef: refs.myNationRef, setCitizenYields: state.setCitizenYields, setLastTributeEvent: state.setLastTributeEvent, setWallet: state.setWallet, setTotalYield: state.setTotalYield, getCitizensOfNation, logTx, showToast, addToProtocol });
   const resetSeason = useResetSeason({ setGrid: state.setGrid, setWallet: state.setWallet, setTotalYield: state.setTotalYield, setCitizenYields: state.setCitizenYields, setLastTributeEvent: state.setLastTributeEvent, setLastConquestBreakdown: state.setLastConquestBreakdown, setLastFundFlow: state.setLastFundFlow, setSelectedHexId: state.setSelectedHexId, setSeasonStart: state.setSeasonStart, initialGridRef: refs.initialGridRef, gridRef: refs.gridRef, nationsRef: refs.nationsRef, applySuperpowers, logTx, showToast });
   const recordFundFlow = useRecordFundFlow(state.setLastFundFlow);
-  const prependOnChainFundFlow = usePrependOnChainFundFlow(state.setLastFundFlow);
 
   const executeConquest = useExecuteConquest({ gridRef: refs.gridRef, nationsRef: refs.nationsRef, seasonProgressRef, tileVisualRef: refs.tileVisualRef, totalTxRef: refs.totalTxRef, setWallet: state.setWallet, setGrid: state.setGrid, setLastConquestBreakdown: state.setLastConquestBreakdown, applySuperpowers, logTx, processImperialTribute, showToast, addToProtocol, getCitizensOfNation, recordFundFlow });
   const initGrid = useInitGrid({ gridReadyRef: refs.gridReadyRef, initialGridRef: refs.initialGridRef, botsRef: refs.botsRef, setGridReady: state.setGridReady, setNations: state.setNations, setGrid: state.setGrid, setPlayableRegionIds: state.setPlayableRegionIds, applySuperpowers, syncAllTileVisuals });
   const pledgeNation = usePledgeNation({ myNationRef: refs.myNationRef, setMyNation: state.setMyNation, setMyNationColor: state.setMyNationColor, setWallet: state.setWallet, logTx, showToast, spawnCoCitizens });
   const switchNation = useSwitchNation({ wallet: state.wallet, myNationRef: refs.myNationRef, setMyNation: state.setMyNation, setMyNationColor: state.setMyNationColor, setWallet: state.setWallet, setCitizenYields: state.setCitizenYields, logTx, showToast, spawnCoCitizens, addToProtocol });
-  const registerChainHandlers = useRegisterChainHandlers(refs.chainHandlersRef);
-  const applyChainSnapshots = useApplyChainSnapshots({ liveSessionActiveRef: refs.liveSessionActiveRef, nationsRef: refs.nationsRef, gridRef: refs.gridRef, settledIsosRef: refs.settledIsosRef, myNationRef: refs.myNationRef, myNationColorRef: refs.myNationColorRef, setGrid: state.setGrid, applySuperpowers, syncAllTileVisuals, logTx, showToast, recordFundFlow });
-  const recordChainConquestEconomics = useRecordChainConquestEconomics({ gridRef: refs.gridRef, nationsRef: refs.nationsRef, myNationRef: refs.myNationRef, setWallet: state.setWallet, setLastConquestBreakdown: state.setLastConquestBreakdown, addToProtocol, applySuperpowers, getCitizensOfNation, logTx, processImperialTribute, recordFundFlow, showToast });
-  const applyLocalChainConquest = useApplyLocalChainConquest({ gridRef: refs.gridRef, nationsRef: refs.nationsRef, myNationColorRef: refs.myNationColorRef, setGrid: state.setGrid, applySuperpowers, syncAllTileVisuals });
   const applyServerTile = useApplyServerTile({ gridRef: refs.gridRef, nationsRef: refs.nationsRef, myServerIdRef: refs.myServerIdRef, tileVisualRef: refs.tileVisualRef, setGrid: state.setGrid, applySuperpowers });
   const applyServerBoard = useApplyServerBoard(applyServerTile);
   const applySettledBoard = useApplySettledBoard({ gridRef: refs.gridRef, nationsRef: refs.nationsRef, settledIsosRef: refs.settledIsosRef, setGrid: state.setGrid, applySuperpowers, syncAllTileVisuals, logTx });
@@ -100,9 +88,7 @@ export function useGameEngine() {
   const settleGame = useSettleGame(refs.gameSocketRef);
   const startLiveSession = useStartLiveSession({ gameSocketRef: refs.gameSocketRef, myServerIdRef: refs.myServerIdRef, liveSessionActiveRef: refs.liveSessionActiveRef, initialGridRef: refs.initialGridRef, gridRef: refs.gridRef, nationsRef: refs.nationsRef, setIsSimulating: state.setIsSimulating, setSettlementTx: state.setSettlementTx, setGrid: state.setGrid, setLivePlayers: state.setLivePlayers, setLiveSessionActive: state.setLiveSessionActive, applySuperpowers, applyServerBoard, applyServerTile, showToast });
   const selectTerritory = useSelectTerritory(refs.gridRef, state.setSelectedHexId);
-  const userConquerTile = useUserConquerTile({ selectedHexId: state.selectedHexId, isSimulating: state.isSimulating, wallet: state.wallet, myNationRef: refs.myNationRef, gridRef: refs.gridRef, liveSessionActiveRef: refs.liveSessionActiveRef, gameSocketRef: refs.gameSocketRef, chainHandlersRef: refs.chainHandlersRef, setChainPending: state.setChainPending, getConquestCost, executeConquest, applyLocalChainConquest, showToast });
-  const registerTerritoryOnChain = useRegisterTerritoryOnChain({ selectedHexId: state.selectedHexId, isSimulating: state.isSimulating, gridRef: refs.gridRef, chainHandlersRef: refs.chainHandlersRef, setChainPending: state.setChainPending, showToast });
-  const toggleSimulation = useToggleSimulation(state.setIsSimulating, refs.chainHandlersRef, logTx);
+  const userConquerTile = useUserConquerTile({ selectedHexId: state.selectedHexId, wallet: state.wallet, myNationRef: refs.myNationRef, gridRef: refs.gridRef, liveSessionActiveRef: refs.liveSessionActiveRef, gameSocketRef: refs.gameSocketRef, getConquestCost, executeConquest, showToast });
   const registerTileVisualUpdate = useRegisterTileVisualUpdate(refs.tileVisualRef);
 
   useSeasonTickEffect(state.setSeasonTick);
@@ -114,9 +100,8 @@ export function useGameEngine() {
   return {
     state, seasonTimeRemaining, seasonProgress, ownedValue, hasPledged, citizenYieldRows,
     getListedPrice, getConquestCost, initGrid, pledgeNation, switchNation, selectTerritory,
-    userConquerTile, registerTerritoryOnChain, registerChainHandlers, applyChainSnapshots,
-    applyLocalChainConquest, recordChainConquestEconomics, prependOnChainFundFlow, recordFundFlow,
-    showToast, logTx, toggleSimulation, registerTileVisualUpdate, syncAllTileVisuals,
+    userConquerTile, recordFundFlow,
+    showToast, logTx, registerTileVisualUpdate, syncAllTileVisuals,
     startLiveSession, endLiveSession, settleGame, applySettledBoard,
   };
 }

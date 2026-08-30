@@ -11,7 +11,7 @@ import LiveSessionBadge from "./LiveSessionBadge";
 import ReadyToEnterView from "./ReadyToEnterView";
 
 /**
- * The player's wallet control — powered by Fikey (not JoyID). Connect once,
+ * The player's wallet control — powered by Fikey. Connect once,
  * then "Enter Game" approves a spending cap and opens the live session; every
  * conquest is a silent Fiber micro-payment. Cash Out closes the session and
  * returns the unspent budget to the player's own CKB address.

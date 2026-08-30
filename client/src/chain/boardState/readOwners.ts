@@ -1,5 +1,5 @@
 import { Cursor } from "./Cursor";
-import { ownerIdToHex } from "../territoryData";
+import { ownerIdToHex } from "../format";
 
 export function readOwners(cursor: Cursor): string[] {
   const count = cursor.bytes[cursor.pos++];

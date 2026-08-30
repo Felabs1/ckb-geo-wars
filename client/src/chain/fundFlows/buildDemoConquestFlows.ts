@@ -15,8 +15,8 @@ export interface BuildDemoConquestFlowsParams {
 }
 
 export function buildDemoConquestFlows(params: BuildDemoConquestFlowsParams): FundFlowTransfer[] {
-  const buyer = demoGameWallet("You (game wallet)", params.buyerId);
-  const protocol = demoGameWallet("Protocol Treasury", "protocol");
+  const buyer = demoGameWallet("You (game wallet)", params.buyerId, "user");
+  const protocol = demoGameWallet("Protocol Treasury", "protocol", "protocol");
   const flows: FundFlowTransfer[] = [];
   pushDemoSellerPayoutFlow(flows, buyer, protocol, params.sellerId, params.wasUnclaimed, params.breakdown);
   flows.push(gameTransfer(buyer, protocol, params.breakdown.protocolFee, "1% protocol fee"));

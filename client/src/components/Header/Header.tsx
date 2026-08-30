@@ -5,11 +5,11 @@ import BrandMark from "./BrandMark";
 import StatsBar from "./StatsBar";
 
 const Header: React.FC = () => {
-  const { wallet, totalYield, ownedValue, isSimulating, hasPledged, myNation } = useGame();
+  const { wallet, totalYield, ownedValue, liveSessionActive, hasPledged, myNation } = useGame();
   return (<header className="bg-slate-900 border-b border-slate-700 p-3 flex justify-between items-center shadow-lg z-20 shrink-0">
-    <BrandMark isSimulating={isSimulating} hasPledged={hasPledged} myNation={myNation} />
+    <BrandMark liveSession={liveSessionActive} hasPledged={hasPledged} myNation={myNation} />
     <div className="flex items-center gap-4">
-      <StatsBar ownedValue={ownedValue} totalYield={totalYield} wallet={wallet} isSimulating={isSimulating} />
+      <StatsBar ownedValue={ownedValue} totalYield={totalYield} wallet={wallet} liveSession={liveSessionActive} />
       <ConnectWallet />
     </div>
   </header>);

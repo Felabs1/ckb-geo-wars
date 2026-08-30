@@ -1,1 +1,4 @@
 node_modules/
+
+# Build output — regenerate with `npm --prefix server run build`
+server/dist/
